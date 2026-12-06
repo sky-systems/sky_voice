@@ -1,5 +1,5 @@
 fx_version "cerulean"
-game "gta5"
+games { "gta5", "gta5enhanced" }
 
 author "Sky Systems"
 description "Standalone voice for FiveM Legacy and Enhanced"
