@@ -92,30 +92,61 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .range-hud {
     --voice-speaking: #75d6a1;
     --voice-blocked: #f48983;
-    display: flex;
-    align-items: center;
-    gap: .55vh;
-    max-width: 35vh;
-    padding: .45vh .75vh;
+    --hud-icon-size: 1.65vh;
+    --hud-icon-gap: .55vh;
+    display: grid;
+    gap: .35vh;
+    max-width: 34vh;
+    padding: .45vh .7vh;
     border: .093vh solid var(--line);
-    border-radius: .4vh;
+    border-radius: .35vh;
     background: var(--panel);
     color: var(--muted);
     font-size: 1.25vh;
     line-height: 1.25;
-    white-space: nowrap;
 }
-.range-hud-reading { display: flex; align-items: baseline; gap: .55vh; min-width: 0; }
+.range-hud-primary { display: flex; align-items: center; gap: var(--hud-icon-gap); min-width: 0; }
+.range-hud-reading { display: flex; align-items: baseline; gap: .45vh; min-width: 0; white-space: nowrap; }
 .range-hud-reading > :first-child {
     overflow: hidden;
     color: var(--white);
     font-weight: 650;
     text-overflow: ellipsis;
 }
-.range-hud-reading > :last-child { font-variant-numeric: tabular-nums; }
-.range-hud-status { color: var(--voice-blocked); }
+.range-hud-reading > :last-child { flex: none; font-variant-numeric: tabular-nums; }
+.range-hud-status { color: var(--voice-blocked); overflow-wrap: anywhere; }
+.range-hud-radios {
+    display: grid;
+    gap: .2vh;
+    font-size: 1.05vh;
+    font-variant-numeric: tabular-nums;
+}
+.range-hud-radios > span {
+    display: grid;
+    grid-template-columns: var(--hud-icon-size) minmax(0, 1fr);
+    align-items: center;
+    column-gap: var(--hud-icon-gap);
+    overflow-wrap: anywhere;
+}
+.range-hud-radios > span::before {
+    content: "";
+    justify-self: center;
+    width: .44vh;
+    height: .44vh;
+    border: .093vh solid var(--voice-speaking);
+    border-radius: .22vh;
+}
+.range-hud-radios > [data-transmitting="true"] { color: var(--voice-speaking); }
+.range-hud-radios > [data-transmitting="true"]::before { background: currentColor; }
 
-.voice-meter { display: flex; flex: none; align-items: center; gap: .18vh; height: 1.65vh; }
+.voice-meter {
+    display: flex;
+    flex: 0 0 var(--hud-icon-size);
+    align-items: center;
+    justify-content: center;
+    gap: .18vh;
+    height: var(--hud-icon-size);
+}
 .voice-meter i {
     width: .22vh;
     height: .58vh;

@@ -7,10 +7,14 @@ const stationHintText = document.getElementById("station-hint-text");
 const rangeAnchor = document.getElementById("range-anchor");
 const muteAnchor = document.getElementById("mute-anchor");
 const rangeHud = document.getElementById("range-hud");
+const rangeHudPrimary = document.getElementById("range-hud-primary");
 const rangeHudReading = document.getElementById("range-hud-reading");
 const rangeHudMode = document.getElementById("range-hud-mode");
 const rangeHudDistance = document.getElementById("range-hud-distance");
 const rangeHudStatus = document.getElementById("range-hud-status");
+const rangeHudRadios = document.getElementById("range-hud-radios");
+const rangeHudRadio = document.getElementById("range-hud-radio");
+const rangeHudSecondaryRadio = document.getElementById("range-hud-secondary-radio");
 const muteHud = document.getElementById("mute-hud");
 const muteHudTitle = document.getElementById("mute-hud-title");
 const muteDurationLabel = document.getElementById("mute-duration-label");
@@ -392,7 +396,10 @@ function layoutHud() {
     muteAnchor.hidden = muteHud.hidden && (!shared || rangeHud.hidden);
 }
 
-function renderRangeHud({ visible, position, label, distance, language, unit, voice_state: voiceState, voice_reason: voiceReason }) {
+function renderRangeHud({
+    visible, position, label, distance, language, unit, voice_state: voiceState, voice_reason: voiceReason,
+    radio, secondary_radio: secondaryRadio, radio_transmitting: radioTransmitting
+}) {
     const hasRange = typeof label === "string" && Number.isFinite(distance);
     if (hasRange) {
         const distanceText = new Intl.NumberFormat(language).format(distance) + " " + unit;
@@ -402,10 +409,17 @@ function renderRangeHud({ visible, position, label, distance, language, unit, vo
     rangeHudReading.hidden = !hasRange;
     if (rangeHudStatus.textContent !== (voiceReason || "")) rangeHudStatus.textContent = voiceReason || "";
     rangeHudStatus.hidden = !voiceReason;
+    rangeHudPrimary.hidden = !hasRange && !voiceReason;
     rangeHud.dataset.voiceState = voiceState || "idle";
+    if (rangeHudRadio.textContent !== (radio || "")) rangeHudRadio.textContent = radio || "";
+    if (rangeHudSecondaryRadio.textContent !== (secondaryRadio || "")) rangeHudSecondaryRadio.textContent = secondaryRadio || "";
+    rangeHudRadio.hidden = !radio;
+    rangeHudSecondaryRadio.hidden = !secondaryRadio;
+    rangeHudRadios.hidden = !radio && !secondaryRadio;
+    rangeHudRadio.dataset.transmitting = String(radioTransmitting === true);
 
     const nextPosition = position || "bottom-right";
-    const hidden = visible === false || (!hasRange && !voiceReason);
+    const hidden = visible === false || (!hasRange && !voiceReason && !radio && !secondaryRadio);
     if (rangeAnchor.dataset.position !== nextPosition || rangeHud.hidden !== hidden) {
         rangeAnchor.dataset.position = nextPosition;
         rangeHud.hidden = hidden;

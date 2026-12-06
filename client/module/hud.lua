@@ -31,22 +31,33 @@ VoiceClient.hud = hud
 local range_label
 local range_distance
 local range_voice = "idle"
+local primary_radio, secondary_radio, radio_transmitting = 0, 0, false
 local mute_visible = false
 local mute_duration
 local mute_reason
+
+local function radio_label(channel, label)
+    if channel == 0 then return end
+    local detail = channel <= Config.max_radio_channel and tostring(channel) or VoiceText.hud_radio_connected
+    return label .. " " .. detail
+end
 
 local function send_range_hud()
     local reason = VoiceText.hud_voice[range_voice]
     SendNUIMessage({
         action = "sky_voice:rangeHud",
-        visible = hud.range_enabled and (range_label ~= nil or reason ~= nil),
+        visible = hud.range_enabled and (range_label ~= nil or reason ~= nil
+            or primary_radio ~= 0 or secondary_radio ~= 0),
         position = hud.range_position,
         label = range_label,
         distance = range_distance,
         language = VoiceText.language,
         unit = VoiceText.distance_unit,
         voice_state = reason and "blocked" or range_voice,
-        voice_reason = reason
+        voice_reason = reason,
+        radio = radio_label(primary_radio, VoiceText.hud_radio),
+        secondary_radio = radio_label(secondary_radio, VoiceText.hud_secondary_radio),
+        radio_transmitting = radio_transmitting
     })
 end
 
@@ -136,6 +147,14 @@ AddEventHandler("sky_voice:nuiReady", function()
 end)
 
 AddEventHandler("sky_voice:stateChanged", function()
+    local state = VoiceClient.state
+    local available = state and not state.error
+    local primary = available and state.radio or 0
+    local secondary = available and state.secondary_radio or 0
+    local transmitting = primary ~= 0 and state.transmitting == true
+    local radio_changed = primary ~= primary_radio or secondary ~= secondary_radio or transmitting ~= radio_transmitting
+    primary_radio, secondary_radio, radio_transmitting = primary, secondary, transmitting
     watch_range_voice()
+    if radio_changed and hud.range_enabled then send_range_hud() end
     update_mute_hud()
 end)

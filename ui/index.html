@@ -14,13 +14,19 @@
     </aside>
     <div id="range-anchor" class="hud-anchor" data-position="bottom-right" hidden>
         <aside id="range-hud" class="range-hud" data-voice-state="idle" role="status" hidden>
-            <span class="voice-meter" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span id="range-hud-reading" class="range-hud-reading">
-                <span id="range-hud-mode"></span>
-                <span aria-hidden="true">·</span>
-                <span id="range-hud-distance"></span>
+            <span id="range-hud-primary" class="range-hud-primary" hidden>
+                <span class="voice-meter" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span id="range-hud-reading" class="range-hud-reading">
+                    <span id="range-hud-mode"></span>
+                    <span aria-hidden="true">·</span>
+                    <span id="range-hud-distance"></span>
+                </span>
+                <span id="range-hud-status" class="range-hud-status" hidden></span>
             </span>
-            <span id="range-hud-status" class="range-hud-status" hidden></span>
+            <span id="range-hud-radios" class="range-hud-radios" hidden>
+                <span id="range-hud-radio" hidden></span>
+                <span id="range-hud-secondary-radio" hidden></span>
+            </span>
         </aside>
     </div>
     <div id="mute-anchor" class="hud-anchor" data-position="top-center" hidden>
