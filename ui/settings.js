@@ -4,6 +4,9 @@ const view = document.getElementById("settings");
 const stationHint = document.getElementById("station-hint");
 const stationHintKey = document.getElementById("station-hint-key");
 const stationHintText = document.getElementById("station-hint-text");
+const rangeHud = document.getElementById("range-hud");
+const rangeHudMode = document.getElementById("range-hud-mode");
+const rangeHudDistance = document.getElementById("range-hud-distance");
 const muteHud = document.getElementById("mute-hud");
 const muteHudTitle = document.getElementById("mute-hud-title");
 const muteDurationLabel = document.getElementById("mute-duration-label");
@@ -379,6 +382,14 @@ window.addEventListener("message", (event) => {
             stationHintKey.hidden = key !== true;
             stationHintText.textContent = text;
         }
+    } else if (event.data.action === "sky_voice:rangeHud") {
+        const { label, distance, language, unit } = event.data;
+        const visible = typeof label === "string" && Number.isFinite(distance);
+        if (visible) {
+            rangeHudMode.textContent = label;
+            rangeHudDistance.textContent = new Intl.NumberFormat(language).format(distance) + " " + unit;
+        }
+        rangeHud.hidden = !visible;
     } else if (event.data.action === "sky_voice:muteHud") {
         renderMuteHud(event.data);
     } else if (event.data.action === "sky_voice:radioClick" && event.data.volume > 0 && window.AudioContext) {

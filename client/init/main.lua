@@ -10,6 +10,23 @@ local last_sync
 local proximity_state
 
 local pma_mode_names = { whisper = "Whisper", normal = "Normal", shout = "Shouting" }
+local localized_mode_names = { whisper = VoiceText.whisper, normal = VoiceText.normal, shout = VoiceText.shout }
+local range_hud_enabled = GetConvarInt("voice_enableUi", 1) == 1
+local range_hud = {
+    action = "sky_voice:rangeHud",
+    language = VoiceText.language,
+    unit = VoiceText.distance_unit
+}
+
+local function update_range_hud(label, distance)
+    if range_hud.label == label and range_hud.distance == distance then return end
+    range_hud.label, range_hud.distance = label, distance
+    SendNUIMessage(range_hud)
+end
+
+AddEventHandler("sky_voice:nuiReady", function()
+    if range_hud.label then SendNUIMessage(range_hud) end
+end)
 
 function VoiceClient.ModeLabel(mode)
     return mode.label or pma_mode_names[mode.name] or mode.name
@@ -17,26 +34,38 @@ end
 
 function VoiceClient.RefreshProximity()
     local state = VoiceClient.state
-    if not state or state.error then return end
-    local index = VoiceClient.local_mode_index or state.mode
+    local index = VoiceClient.local_mode_index or (state and state.mode)
     local modes = VoiceClient.local_modes or VoiceRanges.modes
     local mode = modes[index]
-    if not mode then return end
+    if not state or state.error or not mode then
+        update_range_hud()
+        return
+    end
 
     local distance = state.distance or mode.distance
     if state.backend == "legacy" then
-        if not state.megaphone then
+        if not state.megaphone and not state.proximity_overridden then
             distance = LegacyVoice.manual_range or (VoiceClient.local_modes and mode.distance) or distance
         end
         LegacyVoice.Apply(state, distance)
     end
-    local label = (LegacyVoice.manual_range or state.proximity_overridden or state.megaphone) and "Custom" or VoiceClient.ModeLabel(mode)
+    local overridden = state.proximity_overridden or LegacyVoice.manual_range
+    local label = (overridden or state.megaphone) and "Custom" or VoiceClient.ModeLabel(mode)
     if not proximity_state or index ~= proximity_state.index or distance ~= proximity_state.distance
         or label ~= proximity_state.mode then
         local previous = proximity_state
         proximity_state = { index = index, distance = distance, mode = label }
         LocalPlayer.state:set("proximity", proximity_state, true)
         if previous and index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
+    end
+    if range_hud_enabled then
+        local hud_label = mode.label or localized_mode_names[mode.name] or mode.name
+        if state.megaphone and not state.proximity_overridden then
+            hud_label = state.megaphone == "microphone" and VoiceText.range_hud_microphone or VoiceText.range_hud_megaphone
+        elseif overridden then
+            hud_label = VoiceText.range_hud_custom
+        end
+        update_range_hud(hud_label, distance)
     end
     VoiceClient.PublishSaltyRange(distance, index, modes)
 end
@@ -114,9 +143,9 @@ RegisterNetEvent("sky_voice:state", function(state, request_id, failure)
             if previous and previous.radio ~= state.radio then LegacyVoice.SetRoster("radio", {}) end
             if previous and previous.call ~= state.call then LegacyVoice.SetRoster("call", {}) end
         end
-        VoiceClient.RefreshProximity()
     end
 
+    VoiceClient.RefreshProximity()
     TriggerEvent("sky_voice:stateChanged", state)
     resolve(request_id, failure)
 end)

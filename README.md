@@ -63,6 +63,8 @@ Set the names under `Config.Commands` without the chat slash. The radio binding 
 
 `/voice_mute 42 300 Repeated microphone spam` mutes player 42 for five minutes. The mute notice shows the duration and reason. Omit the seconds to use the 15-minute default, or use `0` for an indefinite mute. Run `/voice_mute 42` again to unmute the player.
 
+The HUD in the bottom right shows your current speaking mode and distance on Legacy and Enhanced. It also reflects custom ranges and megaphones.
+
 **Personal** lets players pick a speaking range and adjust call volume on Legacy. Sky Voice saves both locally. The menu shows read-only FiveM voice and microphone settings when the client exposes them. Radio integrations handle channel selection through the [Sky Voice API](#sky-voice-api).
 
 **Voice Management** appears for players with the `sky_voice.admin` ACE. Open it directly with `/voice_admin` or select the Administration tab in Voice Settings. Admins can add, rename and remove speaking ranges and select a default. The server keeps the saved profile across restarts. It rounds distances to 0.1 m and sorts presets by distance. Each distance must be unique. Players keep their selected preset when it is renamed or moves in the list. Removing it selects the default for affected players.
@@ -107,6 +109,7 @@ Set client convars in `server.cfg` before `ensure sky_voice`.
 | --- | --- |
 | `setr sky_voice_locale de` | Use the German menu. The default is `en`. [Translations](config/locales) |
 | `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
+| `setr voice_enableUi 0` | Hide the speaking-range HUD. It is enabled by default. |
 | `voice_enableProximityCycle` and `voice_enableRadioAnim` | Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`. |
 | `voice_allowSetIntent` | Set to `0` to disable `voice_intent` on Legacy. Defaults to `1`. |
 | `setr voice_useNativeAudio true` | Enable native audio on Legacy when using Mumble submixes. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#submixes) |
