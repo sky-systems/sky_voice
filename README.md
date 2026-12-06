@@ -91,6 +91,7 @@ Edit the defaults in [config/config.lua](config/config.lua). A saved server prof
 
 | Option | Default | Use |
 | --- | --- | --- |
+| `VoiceBitrate` | `64000` | Voice encoding bitrate in bits per second on Legacy and Enhanced. |
 | `MuteHud.Enabled` | `true` | Show the muted player a HUD notice with the duration and reason for a server mute. |
 | `MuteHud.Position` | `"top-center"` | Place the notice at `top-left`, `top-center`, `top-right`, `center-left`, `center`, `center-right`, `bottom-left`, `bottom-center`, or `bottom-right`. |
 | `modes` | Whisper 1.5 m, Normal 5 m, Shouting 12 m | Presets with a stable `name`, `distance` in metres and an optional display `label`. |
@@ -103,11 +104,14 @@ Edit the defaults in [config/config.lua](config/config.lua). A saved server prof
 | `legacy_interval_ms` | `200` | Refresh interval for Legacy proximity targets. |
 | `allow_client_calls` | `false` | Allow clients to join calls in a shared client-managed namespace. Use this for phone scripts that manage call authorization on the client. |
 
+Start with **64 kbit/s** on both editions. If players hear dropouts or choppy voice, try `Config.VoiceBitrate = 48000` and restart `sky_voice`. Voice Settings displays the value FiveM received. Set `Config.VoiceBitrate = false` to manage `voice_inBitrate` through `server.cfg`. [FiveM voice bitrate](https://docs.fivem.net/docs/client-manual/console-commands/#voice_inbitrate)
+
 Set client convars in `server.cfg` before `ensure sky_voice`.
 
 | Replicated convar | Use |
 | --- | --- |
 | `setr sky_voice_locale de` | Use the German menu. The default is `en`. [Translations](config/locales) |
+| `setr voice_inBitrate 64000` | Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`. |
 | `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
 | `setr voice_enableUi 0` | Hide the speaking-range HUD. It is enabled by default. |
 | `voice_enableProximityCycle` and `voice_enableRadioAnim` | Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`. |

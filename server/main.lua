@@ -31,6 +31,12 @@ end
 if startup_error then
     print(("[sky_voice] Voice initialization blocked: %s. See the installation README."):format(startup_error))
 else
+    local bitrate = math.tointeger(Config.VoiceBitrate)
+    if bitrate and bitrate >= 16000 and bitrate <= 128000 then
+        SetConvarReplicated("voice_inBitrate", tostring(bitrate))
+    elseif Config.VoiceBitrate ~= nil and Config.VoiceBitrate ~= false then
+        print("[sky_voice] Config.VoiceBitrate must be an integer from 16000 to 128000, or false.")
+    end
     print(("[sky_voice] Using the %s voice backend."):format(backend))
 end
 

@@ -15,6 +15,10 @@ Config.MuteHud = {
     Position = "top-center"
 }
 
+-- Voice encoding bitrate in bits per second. Try 48000 if players hear dropouts.
+-- Set to false to manage voice_inBitrate in server.cfg.
+Config.VoiceBitrate = 64000
+
 Config.Megaphone = {
     Enabled = true,
     Target = "none", -- "none" uses E, "ox_target" uses Ox when available, "code" uses server exports only.
