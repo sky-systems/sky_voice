@@ -1,0 +1,2 @@
+VoiceLocales = {}
+VoiceClient = {}

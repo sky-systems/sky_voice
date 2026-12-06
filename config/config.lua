@@ -1,0 +1,55 @@
+Config = {}
+
+Config.Commands = {
+    Settings = "voice_settings",
+    Admin = "voice_admin",
+    Cycle = "voice_cycle",
+    Radio = "voice_radio",
+    Volume = "voice_volume",
+    Intent = "voice_intent",
+    Mute = "voice_mute"
+}
+
+Config.MuteHud = {
+    Enabled = true,
+    Position = "top-center"
+}
+
+Config.Megaphone = {
+    Enabled = true,
+    Target = "none", -- "none" uses E, "ox_target" uses Ox when available, "code" uses server exports only.
+    MaxCustomDistance = 150.0,
+    Profiles = {
+        megaphone = { distance = 35.0 },
+        microphone = { distance = 80.0 }
+    },
+    Stations = {
+        -- Example position at the Vespucci Beach Festival booth.
+        festival_stage = {
+            position = { x = -1752.9060, y = -830.9851, z = 13.55 },
+            radius = 2.0,
+            bucket = 0,
+            profile = "microphone",
+            interact = true
+        }
+    }
+}
+
+Config.modes = {
+    { name = "whisper", distance = 1.5 },
+    { name = "normal", distance = 5.0 },
+    { name = "shout", distance = 12.0 }
+}
+Config.default_mode = 2
+Config.max_modes = 16
+Config.max_proximity_distance = 50.0
+Config.mode_key = "F11"
+Config.radio_key = "LMENU"
+
+-- Higher channels require ACE sky_voice.radio.<channel> or a server export.
+Config.public_radio_limit = 99
+Config.max_radio_channel = 9999
+Config.legacy_interval_ms = 200
+
+-- Opt in for phone resources that authorize calls entirely on the client.
+Config.allow_client_calls = false

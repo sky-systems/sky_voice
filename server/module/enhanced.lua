@@ -1,0 +1,80 @@
+EnhancedVoice = {}
+
+local channels = {}
+local proximity_by_bucket = {}
+local proximity_by_player = {}
+local proximity_channel_distance = math.max(Config.max_proximity_distance, VoiceRanges.max_megaphone_distance)
+
+function EnhancedVoice.Create(mode, distance)
+    local channel = CreateVoiceChannel(mode, distance + 0.0)
+    if type(channel) ~= "number" or channel < 0 or channel >= 65535 then
+        return nil
+    end
+    channels[channel] = true
+    return channel
+end
+
+function EnhancedVoice.Delete(channel)
+    DeleteVoiceChannel(channel)
+    channels[channel] = nil
+end
+
+function EnhancedVoice.LeaveProximity(player_src)
+    local room = proximity_by_player[player_src]
+    if not room then return end
+
+    RemovePlayerFromVoiceChannel(room.channel, player_src)
+    proximity_by_player[player_src] = nil
+    room.count = room.count - 1
+    if room.count == 0 then
+        EnhancedVoice.Delete(room.channel)
+        proximity_by_bucket[room.bucket] = nil
+    end
+end
+
+function EnhancedVoice.SetRange(player_src, distance)
+    local result = SetPlayerVoiceProximityRange(player_src, distance + 0.0)
+    return result == 1 or result == true
+end
+
+function EnhancedVoice.SetProximity(player_src, bucket, distance, muted)
+    local current = proximity_by_player[player_src]
+    local joining = not current or current.bucket ~= bucket
+    if joining then
+        EnhancedVoice.LeaveProximity(player_src)
+
+        local room = proximity_by_bucket[bucket]
+        if not room then
+            local channel = EnhancedVoice.Create(1, proximity_channel_distance)
+            if channel == nil then return false, "capacity" end
+            room = { channel = channel, bucket = bucket, count = 0 }
+            proximity_by_bucket[bucket] = room
+        end
+
+        AddPlayerToVoiceChannel(room.channel, player_src)
+        if muted then SetPlayerMutedInVoiceChannel(room.channel, player_src, true) end
+        room.count = room.count + 1
+        proximity_by_player[player_src] = room
+    end
+
+    if EnhancedVoice.SetRange(player_src, distance) then return true end
+    if joining then EnhancedVoice.LeaveProximity(player_src) end
+    return false, "not_ready"
+end
+
+function EnhancedVoice.SetMuted(player)
+    local room = proximity_by_player[player.source]
+    if room then SetPlayerMutedInVoiceChannel(room.channel, player.source, player.muted) end
+    if player.radio then
+        SetPlayerMutedInVoiceChannel(player.radio.channel, player.source, player.muted or not player.transmitting)
+    end
+    if player.call then
+        SetPlayerMutedInVoiceChannel(player.call.channel, player.source, player.muted)
+    end
+end
+
+function EnhancedVoice.Stop()
+    for channel in pairs(channels) do
+        DeleteVoiceChannel(channel)
+    end
+end

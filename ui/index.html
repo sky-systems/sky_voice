@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Voice Settings</title>
+    <link rel="stylesheet" href="settings.css">
+    <script defer src="settings.js"></script>
+</head>
+<body>
+    <aside id="station-hint" class="station-hint" role="status" hidden>
+        <kbd id="station-hint-key" hidden>E</kbd>
+        <span id="station-hint-text"></span>
+    </aside>
+    <div id="mute-hud" class="mute-hud" data-position="top-center" hidden>
+        <div class="mute-notice" role="status">
+            <div id="mute-hud-title"></div>
+            <dl class="mute-details">
+                <dt id="mute-duration-label"></dt>
+                <dd id="mute-duration"></dd>
+                <dt id="mute-reason-label"></dt>
+                <dd id="mute-reason"></dd>
+            </dl>
+        </div>
+    </div>
+    <main id="settings" class="overlay" hidden>
+        <section class="panel" role="dialog" aria-modal="true" aria-labelledby="title">
+            <header class="topbar">
+                <h1 id="title">Voice Settings</h1>
+                <button id="close" class="close" type="button" aria-label="Close"></button>
+            </header>
+
+            <div class="content">
+                <nav id="tabs" class="tabs" role="tablist" aria-labelledby="title" hidden>
+                    <button id="personal-tab" type="button" role="tab" aria-controls="personal-panel"
+                        aria-selected="true" data-label="personal"></button>
+                    <button id="server-tab" type="button" role="tab" aria-controls="server-panel"
+                        aria-selected="false" tabindex="-1" data-label="administration"></button>
+                </nav>
+
+                <div id="personal-panel" role="tabpanel" aria-labelledby="personal-tab">
+                    <p id="status" class="feedback" role="status" hidden></p>
+
+                    <div id="controls" hidden>
+                        <section class="group" aria-labelledby="mode-title">
+                            <h2 id="mode-title" data-label="mode"></h2>
+                            <div id="modes" class="modes"></div>
+                        </section>
+
+                        <div id="playback" class="group volume-row" hidden>
+                            <label for="call-volume" data-label="call_volume"></label>
+                            <input id="call-volume" type="range" min="0" max="100">
+                            <output id="call-volume-reading" for="call-volume"></output>
+                        </div>
+                    </div>
+                    <details id="game-settings" class="game-settings" hidden>
+                        <summary data-label="game_settings"></summary>
+                        <dl id="game-values"></dl>
+                    </details>
+                </div>
+
+                <div id="server-panel" role="tabpanel" aria-labelledby="server-tab" hidden>
+                    <form id="server-form">
+                        <section class="group" aria-labelledby="distances-title">
+                            <div class="group-heading">
+                                <h2 id="distances-title" data-label="distances"></h2>
+                                <button id="add-distance" type="button" class="small-action" data-label="add_mode"></button>
+                            </div>
+                            <div id="distances" class="distances"></div>
+                        </section>
+                        <div class="group server-row">
+                            <label for="default-mode" data-label="default_mode"></label>
+                            <select id="default-mode"></select>
+                        </div>
+                    </form>
+                </div>
+                <p id="error" class="feedback error" role="alert" hidden></p>
+            </div>
+
+            <footer id="settings-footer" class="footer">
+                <div class="footer-shortcut">
+                    <kbd>Esc</kbd>
+                    <span data-label="close"></span>
+                </div>
+                <div id="save-actions" class="footer-actions" hidden>
+                    <p id="save-status" class="feedback" role="status" hidden></p>
+                    <button id="save" class="primary" data-label="save" type="submit" form="server-form"></button>
+                </div>
+            </footer>
+        </section>
+    </main>
+</body>
+</html>

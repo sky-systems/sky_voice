@@ -1,0 +1,402 @@
+"use strict";
+
+const view = document.getElementById("settings");
+const stationHint = document.getElementById("station-hint");
+const stationHintKey = document.getElementById("station-hint-key");
+const stationHintText = document.getElementById("station-hint-text");
+const muteHud = document.getElementById("mute-hud");
+const muteHudTitle = document.getElementById("mute-hud-title");
+const muteDurationLabel = document.getElementById("mute-duration-label");
+const muteDuration = document.getElementById("mute-duration");
+const muteReasonLabel = document.getElementById("mute-reason-label");
+const muteReason = document.getElementById("mute-reason");
+const muteHudPositions = new Set([
+    "top-left", "top-center", "top-right",
+    "center-left", "center", "center-right",
+    "bottom-left", "bottom-center", "bottom-right"
+]);
+const title = document.getElementById("title");
+const close = document.getElementById("close");
+const controls = document.getElementById("controls");
+const tabs = document.getElementById("tabs");
+const personalTab = document.getElementById("personal-tab");
+const serverTab = document.getElementById("server-tab");
+const personalPanel = document.getElementById("personal-panel");
+const serverPanel = document.getElementById("server-panel");
+const serverForm = document.getElementById("server-form");
+const defaultMode = document.getElementById("default-mode");
+const footer = document.getElementById("settings-footer");
+const saveActions = document.getElementById("save-actions");
+const saveStatus = document.getElementById("save-status");
+const distances = document.getElementById("distances");
+const addDistance = document.getElementById("add-distance");
+const gameSettings = document.getElementById("game-settings");
+const gameValues = document.getElementById("game-values");
+const status = document.getElementById("status");
+const error = document.getElementById("error");
+const modes = document.getElementById("modes");
+const playback = document.getElementById("playback");
+const callVolume = document.getElementById("call-volume");
+const callVolumeReading = document.getElementById("call-volume-reading");
+
+let data;
+let session = 0;
+let busy = false;
+let pane = "personal";
+let modeButtons = [];
+let modeDraft = [];
+let clickAudio;
+
+async function post(route, payload = {}) {
+    const response = await fetch("https://" + GetParentResourceName() + "/" + route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error("NUI request failed");
+    return response.json();
+}
+
+function showError(code) {
+    error.textContent = code ? data.labels.errors[code] || data.labels.errors.invalid_setting : "";
+    error.hidden = !code;
+}
+
+function setBusy(value) {
+    busy = value;
+    controls.setAttribute("aria-busy", String(value));
+    for (const button of modeButtons) button.disabled = value;
+    for (const field of serverForm.elements) field.disabled = value;
+    addDistance.disabled = value || modeDraft.length >= data.max_modes;
+    if (modeDraft.length <= 1) {
+        const remove = distances.querySelector(".remove-mode");
+        if (remove) remove.disabled = true;
+    }
+}
+
+function showPane(next) {
+    pane = next === "server" && data.admin ? "server" : "personal";
+    const showServer = pane === "server";
+    footer.classList.toggle("footer-admin", showServer);
+    saveActions.hidden = !showServer;
+    const heading = showServer ? data.labels.management_title : data.labels.settings_title;
+    if (title.textContent !== heading) {
+        title.textContent = heading;
+        document.title = heading;
+    }
+    personalTab.setAttribute("aria-selected", String(!showServer));
+    personalTab.tabIndex = showServer ? -1 : 0;
+    serverTab.setAttribute("aria-selected", String(showServer));
+    serverTab.tabIndex = showServer ? 0 : -1;
+    personalPanel.hidden = showServer;
+    serverPanel.hidden = !showServer;
+}
+
+function applyLabels(message) {
+    const { labels } = message;
+    document.documentElement.lang = labels.language;
+    for (const node of view.querySelectorAll("[data-label]")) {
+        node.textContent = labels[node.dataset.label];
+    }
+    close.setAttribute("aria-label", labels.close);
+}
+
+function modeLabel(mode, labels) {
+    return mode.label || labels[mode.name] || mode.name || labels.mode_name;
+}
+
+function renderModeDraft(defaultIndex) {
+    const { labels, max_proximity_distance: maxDistance } = data;
+    defaultMode.replaceChildren(...modeDraft.map((mode, index) => new Option(modeLabel(mode, labels), index + 1)));
+    defaultMode.value = defaultIndex;
+    const rows = modeDraft.map((mode, index) => {
+        const row = document.createElement("div");
+        row.className = "distance";
+        const name = document.createElement("input");
+        name.type = "text";
+        name.value = mode.label || "";
+        name.maxLength = 48;
+        name.placeholder = labels[mode.name] || mode.name || labels.mode_name;
+        name.setAttribute("aria-label", labels.mode_name + " " + (index + 1));
+        name.required = !mode.name || mode.name.startsWith("custom_");
+        name.addEventListener("input", () => {
+            mode.label = name.value;
+            defaultMode.options[index].textContent = modeLabel(mode, labels);
+        });
+        const field = document.createElement("input");
+        field.type = "number";
+        field.inputMode = "decimal";
+        field.value = Number.isFinite(mode.distance) ? mode.distance : "";
+        field.min = "0.5";
+        field.step = "0.1";
+        field.max = maxDistance;
+        field.required = true;
+        field.setAttribute("aria-label", labels.mode + " " + (index + 1));
+        field.addEventListener("input", () => { mode.distance = field.valueAsNumber; });
+        const input = document.createElement("div");
+        input.className = "distance-input";
+        const unit = document.createElement("span");
+        unit.textContent = labels.distance_unit;
+        input.append(field, unit);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "small-action remove-mode";
+        remove.textContent = "−";
+        remove.setAttribute("aria-label", labels.remove_mode + " " + (index + 1));
+        remove.addEventListener("click", () => {
+            const selected = Number(defaultMode.value);
+            modeDraft.splice(index, 1);
+            renderModeDraft(Math.min(modeDraft.length, selected - (index + 1 < selected ? 1 : 0)));
+            (distances.children[Math.min(index, modeDraft.length - 1)].querySelector("input")).focus();
+            saveStatus.hidden = true;
+        });
+        row.append(name, input, remove);
+        return row;
+    });
+    distances.replaceChildren(...rows);
+    setBusy(busy);
+}
+
+function applyModes(message) {
+    const { labels } = message;
+    const number = new Intl.NumberFormat(labels.language);
+    modeButtons = message.modes.map((mode, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "mode";
+        const name = document.createElement("span");
+        name.textContent = modeLabel(mode, labels);
+        const distance = document.createElement("small");
+        distance.textContent = number.format(mode.distance) + " " + labels.distance_unit;
+        button.append(name, distance);
+        button.addEventListener("click", () => change("mode", index + 1));
+        return button;
+    });
+    modes.replaceChildren(...modeButtons);
+}
+
+function showGameSettings(values, labels) {
+    const rows = (values || []).flatMap(([key, value]) => {
+        if (!labels[key]) return [];
+        const term = document.createElement("dt");
+        term.textContent = labels[key];
+        const reading = document.createElement("dd");
+        reading.textContent = typeof value === "boolean" ? labels[value ? "enabled" : "disabled"]
+            : key === "voice_bitrate" ? value + " kbps" : labels[value] || String(value);
+        return [term, reading];
+    });
+    gameSettings.hidden = rows.length === 0;
+    gameValues.replaceChildren(...rows);
+}
+
+function render(message) {
+    const wasOpen = data && data.open;
+    const previousAdmin = data && data.admin;
+    const languageChanged = !data || data.labels.language !== message.labels.language;
+    if (languageChanged) applyLabels(message);
+    if (languageChanged || data.profile_revision !== message.profile_revision || data.mode_version !== message.mode_version) applyModes(message);
+    data = message;
+    view.hidden = !message.open;
+    if (wasOpen !== message.open) {
+        session += 1;
+        busy = false;
+        callVolume.disabled = false;
+        showError();
+        saveStatus.hidden = true;
+        if (!wasOpen) gameSettings.open = false;
+    }
+    if (!message.open) return;
+
+    const { state, labels, open_admin: openAdmin } = message;
+    tabs.hidden = !message.admin;
+    const nextPane = wasOpen ? pane : "personal";
+    showPane(openAdmin ? "server" : nextPane);
+    if (message.admin && (!wasOpen || !previousAdmin || languageChanged || message.admin.revision !== previousAdmin.revision)) {
+        modeDraft = message.admin.modes.map((mode) => ({ ...mode }));
+        renderModeDraft(message.admin.default_mode);
+    }
+    controls.hidden = !state || Boolean(state.error);
+    status.hidden = !controls.hidden;
+    status.textContent = state && state.error ? labels.errors[state.error] : labels.connecting;
+    if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
+
+    if (state && !state.error) {
+        for (const [index, button] of modeButtons.entries()) {
+            button.setAttribute("aria-pressed", String((message.mode_index || state.mode) === index + 1));
+        }
+        playback.hidden = state.backend !== "legacy";
+        if (!playback.hidden) {
+            if (document.activeElement !== callVolume || !wasOpen) callVolume.value = message.call_volume;
+            callVolumeReading.value = callVolume.value + "%";
+        }
+    }
+    setBusy(busy);
+    if (openAdmin) {
+        showError(message.admin ? undefined : "admin_denied");
+        (message.admin ? serverTab : close).focus();
+    } else if (!wasOpen) {
+        close.focus();
+    }
+}
+
+async function change(kind, value) {
+    if (busy) return;
+    const currentSession = session;
+    showError();
+    saveStatus.hidden = true;
+    setBusy(true);
+    try {
+        const result = await post("change", { kind, value });
+        if (session === currentSession) {
+            showError(result.ok ? undefined : result.error);
+            if (result.ok && kind === "admin") {
+                saveStatus.textContent = data.labels.saved;
+                saveStatus.hidden = false;
+            }
+        }
+    } catch {
+        if (session === currentSession) showError("timeout");
+    } finally {
+        if (session === currentSession) setBusy(false);
+    }
+}
+
+async function closeSettings() {
+    try {
+        await post("close");
+    } catch {
+        showError("timeout");
+    }
+}
+
+personalTab.addEventListener("click", () => { showPane("personal"); showError(); });
+serverTab.addEventListener("click", () => { showPane("server"); showError(); });
+tabs.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? "personal" : event.key === "End" ? "server"
+        : pane === "personal" ? "server" : "personal";
+    showPane(next);
+    showError();
+    (pane === "server" ? serverTab : personalTab).focus();
+});
+serverForm.addEventListener("input", () => { saveStatus.hidden = true; });
+addDistance.addEventListener("click", () => {
+    if (busy || modeDraft.length >= data.max_modes) return;
+    const distance = modeDraft[modeDraft.length - 1].distance + 2;
+    modeDraft.push({ label: "", distance: distance <= data.max_proximity_distance ? distance : undefined });
+    renderModeDraft(Number(defaultMode.value));
+    distances.lastElementChild.querySelector("input").focus();
+    saveStatus.hidden = true;
+});
+serverForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!data.admin) return;
+    change("admin", {
+        modes: modeDraft.map((mode) => ({ name: mode.name, label: mode.label || undefined, distance: mode.distance })),
+        default_mode: Number(defaultMode.value),
+        revision: data.admin.revision
+    });
+});
+close.addEventListener("click", closeSettings);
+view.addEventListener("click", (event) => {
+    if (event.target === view) closeSettings();
+});
+
+callVolume.addEventListener("input", () => {
+    callVolumeReading.value = callVolume.value + "%";
+});
+callVolume.addEventListener("change", async () => {
+    const value = Number(callVolume.value);
+    const currentSession = session;
+    callVolume.disabled = true;
+    try {
+        const result = await post("volume", { kind: "call", value });
+        if (session === currentSession) {
+            if (result.ok) data.call_volume = value;
+            showError(result.ok ? undefined : result.error);
+        }
+    } catch {
+        if (session === currentSession) showError("timeout");
+    } finally {
+        if (session === currentSession) {
+            callVolume.value = data.call_volume;
+            callVolumeReading.value = callVolume.value + "%";
+            callVolume.disabled = false;
+        }
+    }
+});
+
+document.addEventListener("keydown", (event) => {
+    if (view.hidden || event.defaultPrevented) return;
+    if (event.key === "Escape") {
+        event.preventDefault();
+        closeSettings();
+    } else if (event.key === "Tab") {
+        const focusable = [...view.querySelectorAll("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), summary")]
+            .filter((node) => node.offsetParent);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+        }
+    }
+});
+
+function formatMuteDuration(seconds, labels) {
+    if (!Number.isInteger(seconds) || seconds < 0) return "–";
+    if (seconds === 0) return labels.unlimited;
+
+    return [
+        [Math.floor(seconds / 3600), labels.hour],
+        [Math.floor(seconds / 60) % 60, labels.minute],
+        [seconds % 60, labels.second]
+    ].filter(([value]) => value > 0).map(([value, unit]) => value + " " + unit).join(" ");
+}
+
+function renderMuteHud({ visible, position, duration, reason, labels }) {
+    if (visible === true) {
+        muteHud.dataset.position = muteHudPositions.has(position) ? position : "top-center";
+        muteHudTitle.textContent = labels.title;
+        muteDurationLabel.textContent = labels.duration;
+        muteDuration.textContent = formatMuteDuration(duration, labels);
+        muteReasonLabel.textContent = labels.reason;
+        muteReason.textContent = reason || labels.no_reason;
+    }
+    muteHud.hidden = visible !== true;
+}
+
+window.addEventListener("message", (event) => {
+    if (!event.data) return;
+    if (event.data.action === "sky_voice:settings") {
+        render(event.data);
+    } else if (event.data.action === "sky_voice:stationHint") {
+        const { text, key } = event.data;
+        stationHint.hidden = typeof text !== "string" || text.length === 0;
+        if (!stationHint.hidden) {
+            stationHint.dataset.key = String(key === true);
+            stationHintKey.hidden = key !== true;
+            stationHintText.textContent = text;
+        }
+    } else if (event.data.action === "sky_voice:muteHud") {
+        renderMuteHud(event.data);
+    } else if (event.data.action === "sky_voice:radioClick" && event.data.volume > 0 && window.AudioContext) {
+        clickAudio = clickAudio || new AudioContext();
+        if (clickAudio.state === "suspended") clickAudio.resume().catch(() => {});
+        const tick = clickAudio.createOscillator();
+        const volume = clickAudio.createGain();
+        const now = clickAudio.currentTime;
+        tick.type = "triangle";
+        tick.frequency.value = event.data.active ? 1450 : 1050;
+        volume.gain.setValueAtTime(event.data.volume * 0.11, now);
+        volume.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+        tick.connect(volume).connect(clickAudio.destination);
+        tick.start(now);
+        tick.stop(now + 0.04);
+    }
+});
+
+if (typeof GetParentResourceName === "function") {
+    post("ready").catch(() => {});
+}

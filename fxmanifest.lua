@@ -1,0 +1,50 @@
+fx_version "cerulean"
+game "gta5"
+
+author "Sky Systems"
+description "Standalone voice for FiveM Legacy and Enhanced"
+version "0.1.0"
+
+dependency "/onesync"
+provide "pma-voice"
+
+shared_scripts {
+    "config/config.lua",
+    "shared/ranges.lua",
+    "shared/stations.lua",
+    "compat/exports.lua"
+}
+
+server_scripts {
+    "server/module/settings.lua",
+    "server/module/enhanced.lua",
+    "server/module/channels.lua",
+    "server/main.lua",
+    "server/module/radio.lua",
+    "server/module/phone.lua",
+    "server/module/pma.lua",
+    "server/module/moderation.lua",
+    "server/module/megaphone.lua"
+}
+
+client_scripts {
+    "client/init/init.lua",
+    "config/locales/en.lua",
+    "config/locales/de.lua",
+    "client/init/proximity.lua",
+    "client/module/game_settings.lua",
+    "client/module/saltychat.lua",
+    "client/init/main.lua",
+    "client/module/stations.lua",
+    "client/module/radio.lua",
+    "client/module/settings.lua",
+    "client/module/pma.lua"
+}
+
+ui_page "ui/index.html"
+
+files {
+    "ui/index.html",
+    "ui/settings.css",
+    "ui/settings.js"
+}
