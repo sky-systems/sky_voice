@@ -12,13 +12,19 @@
         <kbd id="station-hint-key" hidden>E</kbd>
         <span id="station-hint-text"></span>
     </aside>
-    <aside id="range-hud" class="range-hud" role="status" hidden>
-        <span id="range-hud-mode"></span>
-        <span aria-hidden="true">·</span>
-        <span id="range-hud-distance"></span>
-    </aside>
-    <div id="mute-hud" class="mute-hud" data-position="top-center" hidden>
-        <div class="mute-notice" role="status">
+    <div id="range-anchor" class="hud-anchor" data-position="bottom-right" hidden>
+        <aside id="range-hud" class="range-hud" data-voice-state="idle" role="status" hidden>
+            <span class="voice-meter" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="range-hud-reading" class="range-hud-reading">
+                <span id="range-hud-mode"></span>
+                <span aria-hidden="true">·</span>
+                <span id="range-hud-distance"></span>
+            </span>
+            <span id="range-hud-status" class="range-hud-status" hidden></span>
+        </aside>
+    </div>
+    <div id="mute-anchor" class="hud-anchor" data-position="top-center" hidden>
+        <div id="mute-hud" class="mute-notice" role="status" hidden>
             <div id="mute-hud-title"></div>
             <dl class="mute-details">
                 <dt id="mute-duration-label"></dt>
@@ -58,6 +64,36 @@
                             <output id="call-volume-reading" for="call-volume"></output>
                         </div>
                     </div>
+                    <section id="hud-settings" class="group" aria-labelledby="hud-title" hidden>
+                        <div class="group-heading">
+                            <h2 id="hud-title" data-label="hud"></h2>
+                            <button id="hud-reset" type="button" class="small-action" data-label="hud_reset"></button>
+                        </div>
+                        <div class="hud-fields">
+                            <div class="setting-row">
+                                <label for="hud-range-enabled" data-label="hud_range_enabled"></label>
+                                <select id="hud-range-enabled" name="range_enabled">
+                                    <option value="true" data-label="enabled"></option>
+                                    <option value="false" data-label="disabled"></option>
+                                </select>
+                            </div>
+                            <div class="setting-row">
+                                <label for="hud-range-position" data-label="hud_range_position"></label>
+                                <select id="hud-range-position" name="range_position" data-hud-position></select>
+                            </div>
+                            <div class="setting-row">
+                                <label for="hud-mute-enabled" data-label="hud_mute_enabled"></label>
+                                <select id="hud-mute-enabled" name="mute_enabled">
+                                    <option value="true" data-label="enabled"></option>
+                                    <option value="false" data-label="disabled"></option>
+                                </select>
+                            </div>
+                            <div class="setting-row">
+                                <label for="hud-mute-position" data-label="hud_mute_position"></label>
+                                <select id="hud-mute-position" name="mute_position" data-hud-position></select>
+                            </div>
+                        </div>
+                    </section>
                     <details id="game-settings" class="game-settings" hidden>
                         <summary data-label="game_settings"></summary>
                         <dl id="game-values"></dl>

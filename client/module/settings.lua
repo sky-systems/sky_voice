@@ -1,9 +1,5 @@
 local resource = GetCurrentResourceName()
 local game_voice
-local mute_hud = Config.MuteHud or {}
-local mute_visible = false
-local mute_duration
-local mute_reason
 local shown_state
 local shown_mode_index
 local next_admin_read = 0
@@ -38,26 +34,9 @@ local function send_settings(open_admin)
         mode_index = shown_mode_index,
         max_proximity_distance = Config.max_proximity_distance,
         max_modes = Config.max_modes,
+        hud = VoiceClient.hud,
         call_volume = volumes.call,
         game_voice = game_voice
-    })
-end
-
-local function update_mute_hud(force)
-    local state = VoiceClient.state
-    local visible = mute_hud.Enabled ~= false and state ~= nil and not state.error and state.muted == true
-    local duration = visible and state.mute_duration or nil
-    local reason = visible and state.mute_reason or nil
-    if not force and visible == mute_visible and duration == mute_duration and reason == mute_reason then return end
-
-    mute_visible, mute_duration, mute_reason = visible, duration, reason
-    SendNUIMessage({
-        action = "sky_voice:muteHud",
-        visible = visible,
-        position = mute_hud.Position,
-        duration = duration,
-        reason = reason,
-        labels = visible and VoiceText.mute_hud or nil
     })
 end
 
@@ -101,7 +80,6 @@ end, false)
 
 RegisterNUICallback("ready", function(_, cb)
     send_settings()
-    update_mute_hud(true)
     TriggerEvent("sky_voice:nuiReady")
     cb({ ok = true })
 end)
@@ -118,6 +96,13 @@ RegisterNUICallback("change", function(data, cb)
     end
     if data.kind == "mode" then
         VoiceClient.SelectMode(math.tointeger(data.value), cb)
+    elseif data.kind == "hud" then
+        local preference = data.value
+        if type(preference) == "table" and VoiceClient.SetHudPreference(preference.key, preference.value) then
+            cb({ ok = true, hud = VoiceClient.hud })
+        else
+            cb({ ok = false, error = "invalid_setting" })
+        end
     elseif data.kind == "admin" then
         VoiceClient.Request("admin", data.value, cb)
     else
@@ -152,7 +137,6 @@ function VoiceClient.SetVolume(kind, value)
 end
 
 AddEventHandler("sky_voice:stateChanged", function()
-    update_mute_hud()
     if not VoiceClient.settings_open then return end
 
     local state = VoiceClient.state

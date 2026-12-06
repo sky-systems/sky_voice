@@ -74,14 +74,28 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 
 .station-hint span { min-width: 0; }
 
-.range-hud {
+.hud-anchor {
     position: fixed;
-    right: 2.4vh;
-    bottom: 2.4vh;
+    inset: 0;
     display: flex;
-    align-items: baseline;
+    flex-direction: column;
+    align-items: center;
     gap: .55vh;
-    max-width: 26vh;
+    padding: 2.4vh;
+    pointer-events: none;
+}
+.hud-anchor[data-position^="center"] { justify-content: center; }
+.hud-anchor[data-position^="bottom"] { justify-content: flex-end; }
+.hud-anchor[data-position$="-left"] { align-items: flex-start; }
+.hud-anchor[data-position$="-right"] { align-items: flex-end; }
+
+.range-hud {
+    --voice-speaking: #75d6a1;
+    --voice-blocked: #f48983;
+    display: flex;
+    align-items: center;
+    gap: .55vh;
+    max-width: 35vh;
     padding: .45vh .75vh;
     border: .093vh solid var(--line);
     border-radius: .4vh;
@@ -89,31 +103,38 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     color: var(--muted);
     font-size: 1.25vh;
     line-height: 1.25;
-    pointer-events: none;
     white-space: nowrap;
 }
-.range-hud > :first-child {
+.range-hud-reading { display: flex; align-items: baseline; gap: .55vh; min-width: 0; }
+.range-hud-reading > :first-child {
     overflow: hidden;
     color: var(--white);
     font-weight: 650;
     text-overflow: ellipsis;
 }
-.range-hud > :last-child { font-variant-numeric: tabular-nums; }
+.range-hud-reading > :last-child { font-variant-numeric: tabular-nums; }
+.range-hud-status { color: var(--voice-blocked); }
 
-.mute-hud {
-    position: fixed;
-    inset: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    justify-items: center;
-    padding: 2.4vh;
-    pointer-events: none;
+.voice-meter { display: flex; flex: none; align-items: center; gap: .18vh; height: 1.65vh; }
+.voice-meter i {
+    width: .22vh;
+    height: .58vh;
+    border-radius: .11vh;
+    background: currentColor;
 }
-.mute-hud[data-position^="center"] { align-items: center; }
-.mute-hud[data-position^="bottom"] { align-items: end; }
-.mute-hud[data-position$="-left"] { justify-items: start; }
-.mute-hud[data-position$="-right"] { justify-items: end; }
+.voice-meter i:nth-child(2) { height: .88vh; }
+.range-hud[data-voice-state="blocked"] .voice-meter { color: var(--voice-blocked); }
+.range-hud[data-voice-state="speaking"] .voice-meter { color: var(--voice-speaking); }
+.range-hud[data-voice-state="speaking"] .voice-meter i {
+    transform: scaleY(1.45);
+    animation: voice-meter .36s ease-in-out infinite alternate;
+}
+.range-hud[data-voice-state="speaking"] .voice-meter i:nth-child(2) { animation-delay: -.14s; }
+.range-hud[data-voice-state="speaking"] .voice-meter i:nth-child(3) { animation-delay: -.27s; }
+@keyframes voice-meter {
+    from { transform: scaleY(.65); }
+    to { transform: scaleY(1.7); }
+}
 
 .mute-notice {
     min-width: 0;
@@ -146,6 +167,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
     .mute-notice { animation: none; }
+    .range-hud[data-voice-state="speaking"] .voice-meter i { animation: none; }
 }
 
 .overlay {
@@ -221,7 +243,7 @@ h2 {
     letter-spacing: 0.083vh;
     text-transform: uppercase;
 }
-.group + .group { margin-top: 1.15vh; padding-top: 1vh; border-top: .093vh solid var(--quiet-line); }
+.group + .group, #controls + .group { margin-top: 1.15vh; padding-top: 1vh; border-top: .093vh solid var(--quiet-line); }
 .tabs {
     display: flex;
     gap: .24vh;
@@ -293,6 +315,7 @@ h2 {
 .volume-row label { flex: 1 1 9.259vh; min-width: 0; }
 .volume-row output { flex: 0 0 4.074vh; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .volume-row input { flex: 1.25 1 6.019vh; min-width: 0; margin: 0; accent-color: white; }
+.hud-fields { display: grid; gap: .45vh; margin-top: .65vh; }
 .distances { display: grid; gap: .4vh; margin-top: .58vh; }
 .distance { display: flex; align-items: center; min-width: 0; gap: .45vh; font-size: 1.2vh; }
 .distance > input { flex: 1 1 0; }

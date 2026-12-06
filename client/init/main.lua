@@ -11,22 +11,6 @@ local proximity_state
 
 local pma_mode_names = { whisper = "Whisper", normal = "Normal", shout = "Shouting" }
 local localized_mode_names = { whisper = VoiceText.whisper, normal = VoiceText.normal, shout = VoiceText.shout }
-local range_hud_enabled = GetConvarInt("voice_enableUi", 1) == 1
-local range_hud = {
-    action = "sky_voice:rangeHud",
-    language = VoiceText.language,
-    unit = VoiceText.distance_unit
-}
-
-local function update_range_hud(label, distance)
-    if range_hud.label == label and range_hud.distance == distance then return end
-    range_hud.label, range_hud.distance = label, distance
-    SendNUIMessage(range_hud)
-end
-
-AddEventHandler("sky_voice:nuiReady", function()
-    if range_hud.label then SendNUIMessage(range_hud) end
-end)
 
 function VoiceClient.ModeLabel(mode)
     return mode.label or pma_mode_names[mode.name] or mode.name
@@ -38,7 +22,7 @@ function VoiceClient.RefreshProximity()
     local modes = VoiceClient.local_modes or VoiceRanges.modes
     local mode = modes[index]
     if not state or state.error or not mode then
-        update_range_hud()
+        VoiceClient.UpdateRangeHud()
         return
     end
 
@@ -58,15 +42,13 @@ function VoiceClient.RefreshProximity()
         LocalPlayer.state:set("proximity", proximity_state, true)
         if previous and index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
     end
-    if range_hud_enabled then
-        local hud_label = mode.label or localized_mode_names[mode.name] or mode.name
-        if state.megaphone and not state.proximity_overridden then
-            hud_label = state.megaphone == "microphone" and VoiceText.range_hud_microphone or VoiceText.range_hud_megaphone
-        elseif overridden then
-            hud_label = VoiceText.range_hud_custom
-        end
-        update_range_hud(hud_label, distance)
+    local hud_label = mode.label or localized_mode_names[mode.name] or mode.name
+    if state.megaphone and not state.proximity_overridden then
+        hud_label = state.megaphone == "microphone" and VoiceText.range_hud_microphone or VoiceText.range_hud_megaphone
+    elseif overridden then
+        hud_label = VoiceText.range_hud_custom
     end
+    VoiceClient.UpdateRangeHud(hud_label, distance)
     VoiceClient.PublishSaltyRange(distance, index, modes)
 end
 

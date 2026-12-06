@@ -4,7 +4,6 @@ local published = {}
 local radio_channel = 0
 local radio_senders = {}
 local own_server_id
-local watching = false
 
 local function publish(event, value)
     if not enabled or value == nil or published[event] == value then return end
@@ -73,38 +72,17 @@ RegisterNetEvent("pma-voice:removePlayerFromRadio", function(player_src)
     update_sender(player_src, false)
 end)
 
-local function watch_voice()
-    if watching or not enabled then return end
-    watching = true
-    CreateThread(function()
-        local player = PlayerId()
-        local next_profile_read = 0
-        local voice_enabled, mic_enabled, volume
-        while enabled do
-            local state = VoiceClient.state
-            if not state or state.error then break end
-
-            local now = GetGameTimer()
-            if now >= next_profile_read then
-                voice_enabled, mic_enabled, volume = VoiceClient.ReadGameVoiceProfile()
-                next_profile_read = now + 1000
-                publish("SaltyChat_MicEnabledChanged", mic_enabled)
-                publish("SaltyChat_SoundEnabledChanged", voice_enabled)
-                if voice_enabled == false or volume ~= nil then
-                    publish("SaltyChat_SoundStateChanged", voice_enabled == false or volume == 0)
-                end
-            end
-
-            local ready = state.backend == "enhanced" or LegacyVoice.ready
-            local mic_muted = state.muted or mic_enabled == false or voice_enabled == false
-            local can_talk = ready and not mic_muted
-            publish("SaltyChat_PluginStateChanged", ready and 2 or 0)
-            if mic_muted or mic_enabled ~= nil then publish("SaltyChat_MicStateChanged", mic_muted) end
-            publish("SaltyChat_TalkStateChanged", can_talk and NetworkIsPlayerTalking(player) and true or false)
-            Wait(can_talk and 150 or 500)
-        end
-        watching = false
-    end)
+local function publish_voice(reading)
+    publish("SaltyChat_MicEnabledChanged", reading.mic_enabled)
+    publish("SaltyChat_SoundEnabledChanged", reading.voice_enabled)
+    if reading.voice_enabled == false or reading.volume ~= nil then
+        publish("SaltyChat_SoundStateChanged", reading.voice_enabled == false or reading.volume == 0)
+    end
+    publish("SaltyChat_PluginStateChanged", reading.ready and 2 or 0)
+    if reading.mic_muted or reading.mic_enabled ~= nil then
+        publish("SaltyChat_MicStateChanged", reading.mic_muted)
+    end
+    publish("SaltyChat_TalkStateChanged", reading.talking)
 end
 
 local function update_state()
@@ -117,9 +95,10 @@ local function update_state()
         own_server_id = channel ~= 0 and GetPlayerServerId(PlayerId()) or nil
     end
     publish_radio()
-    if available then
-        watch_voice()
+    if available and enabled then
+        VoiceClient.ObserveVoice("saltychat", publish_voice)
     else
+        VoiceClient.ObserveVoice("saltychat")
         publish("SaltyChat_PluginStateChanged", 0)
         publish("SaltyChat_TalkStateChanged", false)
     end
@@ -130,6 +109,7 @@ AddEventHandler("sky_voice:stateChanged", update_state)
 AddEventHandler("onClientResourceStart", function(name)
     if name == "saltychat" then
         enabled = false
+        VoiceClient.ObserveVoice("saltychat")
     elseif name == resource then
         update_state()
     end

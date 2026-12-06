@@ -35,6 +35,7 @@ client_scripts {
     "client/module/game_settings.lua",
     "client/module/saltychat.lua",
     "client/init/main.lua",
+    "client/module/hud.lua",
     "client/module/stations.lua",
     "client/module/radio.lua",
     "client/module/settings.lua",

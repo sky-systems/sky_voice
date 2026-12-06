@@ -10,6 +10,11 @@ Config.Commands = {
     Mute = "voice_mute"
 }
 
+Config.RangeHud = {
+    Enabled = true,
+    Position = "bottom-right"
+}
+
 Config.MuteHud = {
     Enabled = true,
     Position = "top-center"

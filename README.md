@@ -47,6 +47,8 @@ ensure sky_voice
 
 Once connected, enable voice chat and select your microphone in FiveM's settings.
 
+When updating a running server, run `refresh` before restarting `sky_voice` so clients receive any new files listed in the resource manifest.
+
 ## In-game settings
 
 | Action | `Config.Commands` key | Default command | Default control |
@@ -59,11 +61,11 @@ Once connected, enable voice chat and select your microphone in FiveM's settings
 | Set microphone audio intent on Legacy | `Intent` | `voice_intent speech` or `voice_intent music` | — |
 | Toggle a server mute | `Mute` | `voice_mute <serverId> [seconds] [reason...]` | Server console or authorized player |
 
-Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. If you rename a command with a custom key binding, bind the new action in FiveM. [Command configuration](config/config.lua)
+Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. Both bindings have a **Voice** prefix in FiveM's key bindings. If you rename a command with a custom key binding, bind the new action in FiveM. [Command configuration](config/config.lua)
 
 `/voice_mute 42 300 Repeated microphone spam` mutes player 42 for five minutes. The mute notice shows the duration and reason. Omit the seconds to use the 15-minute default, or use `0` for an indefinite mute. Run `/voice_mute 42` again to unmute the player.
 
-The HUD in the bottom right shows your current speaking mode and distance on Legacy and Enhanced. It also reflects custom ranges and megaphones.
+The speaking range HUD shows your current mode and distance on Legacy and Enhanced, including custom ranges and megaphones. Its bars animate green when you speak and turn red when the game or server reports that voice is blocked. Under **Personal → HUD**, choose the visibility and position of the range HUD and mute notice. Changes are saved on your client. **Reset** restores the server defaults.
 
 **Personal** lets players pick a speaking range and adjust call volume on Legacy. Sky Voice saves both locally. The menu shows read-only FiveM voice and microphone settings when the client exposes them. Radio integrations handle channel selection through the [Sky Voice API](#sky-voice-api).
 
@@ -92,8 +94,10 @@ Edit the defaults in [config/config.lua](config/config.lua). A saved server prof
 | Option | Default | Use |
 | --- | --- | --- |
 | `VoiceBitrate` | `64000` | Voice encoding bitrate in bits per second on Legacy and Enhanced. |
-| `MuteHud.Enabled` | `true` | Show the muted player a HUD notice with the duration and reason for a server mute. |
-| `MuteHud.Position` | `"top-center"` | Place the notice at `top-left`, `top-center`, `top-right`, `center-left`, `center`, `center-right`, `bottom-left`, `bottom-center`, or `bottom-right`. |
+| `RangeHud.Enabled` | `true` | Default visibility of the speaking range HUD. |
+| `RangeHud.Position` | `"bottom-right"` | Default position of the speaking range HUD. |
+| `MuteHud.Enabled` | `true` | Default visibility of the mute notice with the duration and reason. |
+| `MuteHud.Position` | `"top-center"` | Default position of the mute notice. |
 | `modes` | Whisper 1.5 m, Normal 5 m, Shouting 12 m | Presets with a stable `name`, `distance` in metres and an optional display `label`. |
 | `default_mode` | `2` | One-based index of the default preset. |
 | `max_modes` | `16` | Maximum number of presets in a server profile. Also caps the number of local pma preset edits. |
@@ -104,6 +108,8 @@ Edit the defaults in [config/config.lua](config/config.lua). A saved server prof
 | `legacy_interval_ms` | `200` | Refresh interval for Legacy proximity targets. |
 | `allow_client_calls` | `false` | Allow clients to join calls in a shared client-managed namespace. Use this for phone scripts that manage call authorization on the client. |
 
+Both HUD elements accept `top-left`, `top-center`, `top-right`, `center-left`, `center`, `center-right`, `bottom-left`, `bottom-center`, or `bottom-right`.
+
 Start with **64 kbit/s** on both editions. If players hear dropouts or choppy voice, try `Config.VoiceBitrate = 48000` and restart `sky_voice`. Voice Settings displays the value FiveM received. Set `Config.VoiceBitrate = false` to manage `voice_inBitrate` through `server.cfg`. [FiveM voice bitrate](https://docs.fivem.net/docs/client-manual/console-commands/#voice_inbitrate)
 
 Set client convars in `server.cfg` before `ensure sky_voice`.
@@ -113,7 +119,7 @@ Set client convars in `server.cfg` before `ensure sky_voice`.
 | `setr sky_voice_locale de` | Use the German menu. The default is `en`. [Translations](config/locales) |
 | `setr voice_inBitrate 64000` | Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`. |
 | `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
-| `setr voice_enableUi 0` | Hide the speaking-range HUD. It is enabled by default. |
+| `setr voice_enableUi 0` | Start with the speaking range HUD hidden. Players can change this in Voice Settings. |
 | `voice_enableProximityCycle` and `voice_enableRadioAnim` | Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`. |
 | `voice_allowSetIntent` | Set to `0` to disable `voice_intent` on Legacy. Defaults to `1`. |
 | `setr voice_useNativeAudio true` | Enable native audio on Legacy when using Mumble submixes. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#submixes) |

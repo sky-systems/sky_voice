@@ -4,20 +4,19 @@ const view = document.getElementById("settings");
 const stationHint = document.getElementById("station-hint");
 const stationHintKey = document.getElementById("station-hint-key");
 const stationHintText = document.getElementById("station-hint-text");
+const rangeAnchor = document.getElementById("range-anchor");
+const muteAnchor = document.getElementById("mute-anchor");
 const rangeHud = document.getElementById("range-hud");
+const rangeHudReading = document.getElementById("range-hud-reading");
 const rangeHudMode = document.getElementById("range-hud-mode");
 const rangeHudDistance = document.getElementById("range-hud-distance");
+const rangeHudStatus = document.getElementById("range-hud-status");
 const muteHud = document.getElementById("mute-hud");
 const muteHudTitle = document.getElementById("mute-hud-title");
 const muteDurationLabel = document.getElementById("mute-duration-label");
 const muteDuration = document.getElementById("mute-duration");
 const muteReasonLabel = document.getElementById("mute-reason-label");
 const muteReason = document.getElementById("mute-reason");
-const muteHudPositions = new Set([
-    "top-left", "top-center", "top-right",
-    "center-left", "center", "center-right",
-    "bottom-left", "bottom-center", "bottom-right"
-]);
 const title = document.getElementById("title");
 const close = document.getElementById("close");
 const controls = document.getElementById("controls");
@@ -35,6 +34,9 @@ const distances = document.getElementById("distances");
 const addDistance = document.getElementById("add-distance");
 const gameSettings = document.getElementById("game-settings");
 const gameValues = document.getElementById("game-values");
+const hudSettings = document.getElementById("hud-settings");
+const hudInputs = hudSettings.querySelectorAll("select");
+const hudReset = document.getElementById("hud-reset");
 const status = document.getElementById("status");
 const error = document.getElementById("error");
 const modes = document.getElementById("modes");
@@ -69,6 +71,8 @@ function setBusy(value) {
     busy = value;
     controls.setAttribute("aria-busy", String(value));
     for (const button of modeButtons) button.disabled = value;
+    for (const input of hudInputs) input.disabled = value;
+    hudReset.disabled = value;
     for (const field of serverForm.elements) field.disabled = value;
     addDistance.disabled = value || modeDraft.length >= data.max_modes;
     if (modeDraft.length <= 1) {
@@ -101,7 +105,17 @@ function applyLabels(message) {
     for (const node of view.querySelectorAll("[data-label]")) {
         node.textContent = labels[node.dataset.label];
     }
+    for (const select of hudSettings.querySelectorAll("[data-hud-position]")) {
+        const options = (message.hud?.positions || []).map(position => new Option(labels.hud_positions[position], position));
+        select.replaceChildren(...options);
+    }
     close.setAttribute("aria-label", labels.close);
+}
+
+function renderHudSettings(hud) {
+    hudSettings.hidden = !hud;
+    if (!hud) return;
+    for (const input of hudInputs) input.value = String(hud[input.name]);
 }
 
 function modeLabel(mode, labels) {
@@ -221,6 +235,7 @@ function render(message) {
     controls.hidden = !state || Boolean(state.error);
     status.hidden = !controls.hidden;
     status.textContent = state && state.error ? labels.errors[state.error] : labels.connecting;
+    renderHudSettings(message.hud);
     if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
 
     if (state && !state.error) {
@@ -252,6 +267,7 @@ async function change(kind, value) {
         const result = await post("change", { kind, value });
         if (session === currentSession) {
             showError(result.ok ? undefined : result.error);
+            if (result.ok && kind === "hud") data.hud = result.hud;
             if (result.ok && kind === "admin") {
                 saveStatus.textContent = data.labels.saved;
                 saveStatus.hidden = false;
@@ -260,7 +276,10 @@ async function change(kind, value) {
     } catch {
         if (session === currentSession) showError("timeout");
     } finally {
-        if (session === currentSession) setBusy(false);
+        if (session === currentSession) {
+            if (kind === "hud") renderHudSettings(data.hud);
+            setBusy(false);
+        }
     }
 }
 
@@ -302,6 +321,13 @@ serverForm.addEventListener("submit", (event) => {
     });
 });
 close.addEventListener("click", closeSettings);
+hudReset.addEventListener("click", () => change("hud", { key: "reset" }));
+for (const input of hudInputs) {
+    input.addEventListener("change", () => {
+        const value = input.hasAttribute("data-hud-position") ? input.value : input.value === "true";
+        change("hud", { key: input.name, value });
+    });
+}
 view.addEventListener("click", (event) => {
     if (event.target === view) closeSettings();
 });
@@ -358,16 +384,46 @@ function formatMuteDuration(seconds, labels) {
     ].filter(([value]) => value > 0).map(([value, unit]) => value + " " + unit).join(" ");
 }
 
+function layoutHud() {
+    const shared = rangeAnchor.dataset.position === muteAnchor.dataset.position;
+    const anchor = shared ? muteAnchor : rangeAnchor;
+    if (rangeHud.parentElement !== anchor) anchor.append(rangeHud);
+    rangeAnchor.hidden = shared || rangeHud.hidden;
+    muteAnchor.hidden = muteHud.hidden && (!shared || rangeHud.hidden);
+}
+
+function renderRangeHud({ visible, position, label, distance, language, unit, voice_state: voiceState, voice_reason: voiceReason }) {
+    const hasRange = typeof label === "string" && Number.isFinite(distance);
+    if (hasRange) {
+        const distanceText = new Intl.NumberFormat(language).format(distance) + " " + unit;
+        if (rangeHudMode.textContent !== label) rangeHudMode.textContent = label;
+        if (rangeHudDistance.textContent !== distanceText) rangeHudDistance.textContent = distanceText;
+    }
+    rangeHudReading.hidden = !hasRange;
+    if (rangeHudStatus.textContent !== (voiceReason || "")) rangeHudStatus.textContent = voiceReason || "";
+    rangeHudStatus.hidden = !voiceReason;
+    rangeHud.dataset.voiceState = voiceState || "idle";
+
+    const nextPosition = position || "bottom-right";
+    const hidden = visible === false || (!hasRange && !voiceReason);
+    if (rangeAnchor.dataset.position !== nextPosition || rangeHud.hidden !== hidden) {
+        rangeAnchor.dataset.position = nextPosition;
+        rangeHud.hidden = hidden;
+        layoutHud();
+    }
+}
+
 function renderMuteHud({ visible, position, duration, reason, labels }) {
     if (visible === true) {
-        muteHud.dataset.position = muteHudPositions.has(position) ? position : "top-center";
         muteHudTitle.textContent = labels.title;
         muteDurationLabel.textContent = labels.duration;
         muteDuration.textContent = formatMuteDuration(duration, labels);
         muteReasonLabel.textContent = labels.reason;
         muteReason.textContent = reason || labels.no_reason;
     }
+    muteAnchor.dataset.position = position || "top-center";
     muteHud.hidden = visible !== true;
+    layoutHud();
 }
 
 window.addEventListener("message", (event) => {
@@ -383,13 +439,7 @@ window.addEventListener("message", (event) => {
             stationHintText.textContent = text;
         }
     } else if (event.data.action === "sky_voice:rangeHud") {
-        const { label, distance, language, unit } = event.data;
-        const visible = typeof label === "string" && Number.isFinite(distance);
-        if (visible) {
-            rangeHudMode.textContent = label;
-            rangeHudDistance.textContent = new Intl.NumberFormat(language).format(distance) + " " + unit;
-        }
-        rangeHud.hidden = !visible;
+        renderRangeHud(event.data);
     } else if (event.data.action === "sky_voice:muteHud") {
         renderMuteHud(event.data);
     } else if (event.data.action === "sky_voice:radioClick" && event.data.volume > 0 && window.AudioContext) {
