@@ -1,26 +1,41 @@
 <p align="center">
-  <img src="assets/readme/sky-voice-banner.png" alt="Sky Voice, Voice System for FiveM Enhanced">
+  <img src="assets/readme/sky-voice-banner.png" alt="Sky Voice System for FiveM Enhanced">
 </p>
 
-# Sky Voice for FiveM Enhanced
+<h1 align="center">Sky Voice: Free Voice Chat for FiveM Enhanced</h1>
 
-**Native voice chat for FiveM Enhanced.**
+<p align="center">
+  <strong>Native proximity voice, push-to-talk radio and phone calls for your FiveM server.</strong><br>
+  Standalone with OneSync. Also compatible with FiveM Legacy.
+</p>
 
-Sky Voice uses server-managed channels for 3D proximity, push-to-talk radio and phone calls on GTA V Enhanced. GTA V Legacy is also supported through Mumble.
+<p align="center">
+  <img alt="Price: free" src="https://img.shields.io/badge/price-free-22c55e?style=for-the-badge">
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=for-the-badge"></a>
+  <img alt="FiveM Enhanced and FiveM Legacy" src="https://img.shields.io/badge/FiveM-Enhanced%20%7C%20Legacy-c59b49?style=for-the-badge">
+</p>
 
-Configure speaking ranges in-game, monitor a second radio channel and set up microphones for events.
+<p align="center">
+  <a href="#installation"><strong>Installation</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="#sky-voice-api"><strong>API reference</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="https://discord.gg/sky-systems"><strong>Discord support</strong></a>
+</p>
 
-[Install](#installation) · [Player and admin settings](#in-game-settings) · [Integrations](#integrations) · [Compare editions](#enhanced-and-legacy)
+---
+
+**Jump to** [Player and admin settings](#in-game-settings) · [Megaphones and microphones](#megaphones-and-microphones) · [Compare editions](#enhanced-and-legacy) · [Integrations](#integrations)
+
+Configure speaking ranges in-game, listen on a second radio channel and set up fixed microphones for events.
 
 ![Server setup](assets/readme/server-setup.svg)
 
 ## Installation
 
-1. Download `sky_voice-<version>.zip` under **Assets** in [GitHub Releases](https://github.com/sky-systems/sky_voice/releases/latest). Extract the complete `sky_voice` folder into your server's resources. The UI is included.
+1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and place the folder containing `fxmanifest.lua` in your server's resources as `sky_voice`. Both archives include the UI.
 2. Enable OneSync and disable other voice managers, including built-in voice in resources such as vMenu. If you're replacing pma-voice, move its original folder outside the active resources directory and remove its startup entry.
 3. Add the block for your edition to `server.cfg`.
-
-The GitHub source archive also includes the ready-to-use UI. If you install from that archive, rename the extracted resource folder to `sky_voice`.
 
 ### Enhanced
 
