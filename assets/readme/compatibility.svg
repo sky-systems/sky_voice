@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="180" viewBox="0 0 1440 180" role="img" aria-labelledby="title description">
+  <title id="title">Compatibility</title>
+  <desc id="description">pma-voice and SaltyChat</desc>
+  <rect width="1440" height="180" fill="#000"/>
+  <g fill="#fff" font-family="Segoe UI, Arial, sans-serif" text-anchor="middle">
+    <text x="720" y="87" font-size="53" font-weight="800" letter-spacing="3">COMPATIBILITY</text>
+    <text x="720" y="133" font-size="34" font-weight="600" letter-spacing="0.8">pma-voice · SaltyChat</text>
+  </g>
+</svg>
