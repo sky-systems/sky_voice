@@ -3,7 +3,10 @@ local suggestions = {}
 local published = {}
 
 for key, label in pairs(VoiceText.chat_suggestions or VoiceLocales.en.chat_suggestions) do
-    suggestions[key] = { name = "/" .. Config.Commands[key], help = label.help, params = label.params }
+    local command = Config.Commands[key] or (key == "Microphone" and "voice_microphone")
+    if command then
+        suggestions[key] = { name = "/" .. command, help = label.help, params = label.params }
+    end
 end
 
 local function include(entries, key, enabled)
@@ -17,7 +20,7 @@ local function include(entries, key, enabled)
     end
 end
 
-RegisterNetEvent("sky_voice:chatSuggestions", function(legacy, can_manage, can_mute)
+RegisterNetEvent("sky_voice:chatSuggestions", function(legacy, can_manage, can_mute, can_place_microphone)
     if source ~= 65535 then return end
 
     local entries = { suggestions.Settings, suggestions.Cycle }
@@ -28,6 +31,7 @@ RegisterNetEvent("sky_voice:chatSuggestions", function(legacy, can_manage, can_m
     include(entries, "Volume", legacy)
     include(entries, "Intent", legacy and GetConvarInt("voice_allowSetIntent", 1) == 1)
     include(entries, "Mute", can_mute)
+    include(entries, "Microphone", can_place_microphone)
     TriggerEvent("chat:addSuggestions", entries)
 end)
 

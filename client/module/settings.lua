@@ -102,6 +102,7 @@ local function open_settings(open_admin)
         send_settings()
     end
 
+    if Config.allow_ingame_range_edit == false then return end
     next_admin_read = next_admin_read + 1
     VoiceClient.admin_read = next_admin_read
     select_admin = open_admin
@@ -116,9 +117,11 @@ RegisterCommand(Config.Commands.Settings, function()
     end
 end, false)
 
-RegisterCommand(Config.Commands.Admin, function()
-    open_settings(true)
-end, false)
+if Config.allow_ingame_range_edit ~= false then
+    RegisterCommand(Config.Commands.Admin, function()
+        open_settings(true)
+    end, false)
+end
 
 RegisterNUICallback("ready", function(_, cb)
     send_settings()

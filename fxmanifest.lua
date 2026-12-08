@@ -30,8 +30,7 @@ server_scripts {
 
 client_scripts {
     "client/init/init.lua",
-    "config/locales/en.lua",
-    "config/locales/de.lua",
+    "config/locales/*.lua",
     "client/init/proximity.lua",
     "client/module/game_settings.lua",
     "client/module/saltychat.lua",

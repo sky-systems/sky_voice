@@ -345,7 +345,7 @@ h2 {
     font-size: 1.204vh;
 }
 .volume-row label { flex: 1 1 9.259vh; min-width: 0; }
-.volume-row output { flex: 0 0 4.074vh; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.volume-row output { flex: 0 0 4.074vh; color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 .volume-row input { flex: 1.25 1 6.019vh; min-width: 0; margin: 0; accent-color: white; }
 .radio-outputs, .hud-fields { display: grid; gap: .45vh; margin-top: .65vh; }
 .distances { display: grid; gap: .4vh; margin-top: .58vh; }
@@ -377,7 +377,7 @@ h2 {
 .game-settings summary:focus-visible { outline: .185vh solid var(--white); outline-offset: .185vh; }
 .game-settings dl { display: flex; flex-wrap: wrap; align-items: baseline; margin: .55vh 0 0; gap: .3vh .6vh; }
 .game-settings dt { flex: 1 1 27vh; color: var(--muted); }
-.game-settings dd { flex: 1 0 8vh; margin: 0; text-align: right; }
+.game-settings dd { flex: 1 0 8vh; margin: 0; text-align: end; }
 .footer {
     flex: none;
     justify-content: flex-end;

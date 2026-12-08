@@ -4,6 +4,8 @@ local stations = VoiceStations
 local resource = GetCurrentResourceName()
 local active = {}
 local occupied = {}
+local temporary_stations = {}
+local next_station_id = 0
 local checking = false
 
 local function release_station(megaphone)
@@ -39,10 +41,13 @@ local function apply(player, megaphone, bucket)
     return ok, failure
 end
 
-local function at_station(src, station)
+local function player_position(src)
     local ped = GetPlayerPed(src)
-    if not ped or ped == 0 then return false end
-    local position = GetEntityCoords(ped)
+    if ped and ped ~= 0 then return GetEntityCoords(ped) end
+end
+
+local function at_station(src, station)
+    local position = player_position(src)
     return position and #(position - station.position) <= station.radius
 end
 
@@ -209,3 +214,68 @@ AddEventHandler("onResourceStop", function(name)
         if player.megaphone.owner == name then apply(player, nil) end
     end
 end)
+
+if config.Enabled and (config.Target == "none" or config.Target == "ox_target") then
+    local command = Config.Commands.Microphone or "voice_microphone"
+    local radius = config.TemporaryStationRadius or 2.0
+    assert(type(radius) == "number" and radius > 0 and radius < math.huge,
+        "Invalid Config.Megaphone.TemporaryStationRadius.")
+
+    local function change_temporary_station(src, action, profile)
+        if action ~= "place" and action ~= "remove" then return "usage" end
+        if action == "place" and not config.Profiles[profile] then return "megaphone_profile" end
+        local position = player_position(src)
+        if not position then return "position_unavailable" end
+
+        local bucket = GetPlayerRoutingBucket(src)
+        local nearest, best_distance
+        for id, station in pairs(temporary_stations) do
+            if station.bucket == bucket then
+                local distance = #(position - station.position)
+                if distance <= station.radius and (not best_distance or distance < best_distance) then
+                    nearest, best_distance = id, distance
+                end
+            end
+        end
+
+        if action == "remove" then
+            if not nearest then return "none_nearby" end
+            local player = occupied[("%s:%d"):format(nearest, bucket)]
+            if player then apply(player, nil, GetPlayerRoutingBucket(player.source)) end
+            temporary_stations[nearest], stations[nearest] = nil, nil
+            return "removed"
+        end
+
+        if nearest then return "already_here" end
+        local id
+        repeat
+            next_station_id = next_station_id + 1
+            id = ("temporary_%d"):format(next_station_id)
+        until not stations[id]
+        local station = { position = position, radius = radius, bucket = bucket, profile = profile, interact = true }
+        temporary_stations[id], stations[id] = station, station
+        return "placed"
+    end
+
+    RegisterCommand(command, function(src, args)
+        if src == 0 then
+            print("[sky_voice] Use the microphone command in game to select a location.")
+            return
+        end
+        if not IsPlayerAceAllowed(src, "sky_voice.admin") then
+            TriggerClientEvent("sky_voice:stationAdminResult", src, "admin_denied")
+            return
+        end
+        local result = change_temporary_station(src, args[1], args[2] or "microphone")
+        if result == "placed" or result == "removed" then
+            TriggerClientEvent("sky_voice:temporaryStations", -1, temporary_stations)
+        end
+        TriggerClientEvent("sky_voice:stationAdminResult", src, result, command)
+    end, false)
+
+    AddEventHandler("sky_voice:ready", function()
+        if not next(temporary_stations) then return end
+        local src = VoiceServer.ConnectedPlayer(source)
+        if src then TriggerClientEvent("sky_voice:temporaryStations", src, temporary_stations) end
+    end)
+end

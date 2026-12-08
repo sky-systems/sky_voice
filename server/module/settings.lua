@@ -3,6 +3,7 @@ local save_interval = 800
 local last_save = {}
 local default_radio_limit = Config.public_radio_limit
 local saved_radio_limit
+local allow_range_edit = Config.allow_ingame_range_edit ~= false
 
 local function normalize(value, current)
     if type(value) ~= "table" then return nil end
@@ -100,12 +101,16 @@ if stored then
         print("[sky_voice] Stored voice settings are invalid. Using config defaults.")
     end
 end
+if persisted and not allow_range_edit then
+    defaults.public_radio_limit = persisted.public_radio_limit
+    persisted = nil
+end
 apply(persisted or defaults)
 
 RegisterNetEvent("sky_voice:admin:read", function(read_id)
     local player_src = VoiceServer.ConnectedPlayer(source)
     if player_src then
-        local settings = IsPlayerAceAllowed(player_src, "sky_voice.admin") and VoiceSettings or false
+        local settings = allow_range_edit and IsPlayerAceAllowed(player_src, "sky_voice.admin") and VoiceSettings or false
         TriggerClientEvent("sky_voice:admin:state", player_src, settings, nil, nil, math.tointeger(read_id))
     end
 end)
@@ -116,6 +121,10 @@ RegisterNetEvent("sky_voice:admin:save", function(request_id, value)
     if not player_src or not request then return end
     if not IsPlayerAceAllowed(player_src, "sky_voice.admin") then
         TriggerClientEvent("sky_voice:admin:state", player_src, false, request, "admin_denied")
+        return
+    end
+    if not allow_range_edit then
+        TriggerClientEvent("sky_voice:admin:state", player_src, false, request, "range_edit_disabled")
         return
     end
 

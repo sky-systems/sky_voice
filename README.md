@@ -16,6 +16,8 @@
 </p>
 
 <p align="center">
+  <a href="https://www.sky-systems.net/docs/scripts/voice-system/overview"><strong>Documentation</strong></a>
+  &nbsp;&bull;&nbsp;
   <a href="#installation"><strong>Installation</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="#sky-voice-api"><strong>API reference</strong></a>
@@ -70,6 +72,7 @@ When updating a running server, run `refresh` before restarting `sky_voice` so c
 | Set radio and call playback volume on Legacy | `Volume` | `voice_volume <percent>` | — |
 | Set microphone audio intent on Legacy | `Intent` | `voice_intent speech` or `voice_intent music` | — |
 | Toggle a server mute | `Mute` | `voice_mute <serverId> [seconds] [reason...]` | Server console or authorized player |
+| Place or remove a temporary microphone | `Microphone` | `voice_microphone place [profile]` or `voice_microphone remove` | `sky_voice.admin` |
 
 Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. Both bindings have a **Voice** prefix in FiveM's key bindings. If you rename a command with a custom key binding, bind the new action in FiveM. [Command configuration](config/config.lua)
 
@@ -85,11 +88,13 @@ The menu shows read-only FiveM voice and microphone settings when the client exp
 
 **Voice Management** appears for players with the `sky_voice.admin` ACE. Open it directly with `/voice_admin` or select the Administration tab in Voice Settings. Admins can add, rename and remove speaking ranges and select a default. The server keeps the saved profile across restarts. It rounds distances to 0.1 m and sorts presets by distance. Each distance must be unique. Players keep their selected preset when it is renamed or moves in the list. Removing it selects the default for affected players.
 
+Set `Config.allow_ingame_range_edit = false` to manage the presets and default entirely through `Config.modes` and `Config.default_mode`. Restart `sky_voice` to apply the change. Players can still select a preset. Setting the switch back to `true` restores any saved Voice Management profile.
+
 ### Permissions
 
 | ACE | Grants |
 | --- | --- |
-| `sky_voice.admin` | Open Administration and save the voice profile. |
+| `sky_voice.admin` | Manage enabled speaking range presets and place or remove temporary microphones. |
 | `sky_voice.radio.<channel>` | Join a restricted radio channel from the client when `Config.allow_radio_ace = true`. A registered channel check takes precedence. |
 | `command.voice_mute` | Run the default mute command as a player. After renaming `Config.Commands.Mute`, grant `command.<newName>`. The mute defaults to 900 seconds. Use `0` for a mute without a timer. |
 
@@ -104,7 +109,7 @@ Server-side radio assignments can use your script's own authorization. To allow 
 
 ### Configuration
 
-Edit the defaults in [config/config.lua](config/config.lua). A saved server profile takes precedence for the presets and their default selection. Edit those values in Administration. An existing public radio limit saved in a server profile also takes precedence over the file default. The admin API can replace that value.
+Edit the defaults in [config/config.lua](config/config.lua). When in-game editing is enabled, a saved server profile takes precedence for the presets and default selection. A saved public radio limit takes precedence over the file default in both modes. The admin API can replace that value when profile editing is enabled.
 
 | Option | Default | Use |
 | --- | --- | --- |
@@ -113,6 +118,7 @@ Edit the defaults in [config/config.lua](config/config.lua). A saved server prof
 | `RangeHud.Position` | `"bottom-right"` | Default position of the speaking range HUD. |
 | `MuteHud.Enabled` | `true` | Default visibility of the mute notice with the duration and reason. |
 | `MuteHud.Position` | `"top-center"` | Default position of the mute notice. |
+| `allow_ingame_range_edit` | `true` | Allow admins to edit speaking range presets and their default in Voice Management. |
 | `modes` | Whisper 1.5 m, Normal 5 m, Shouting 12 m | Presets with a stable `name`, `distance` in metres and an optional display `label`. |
 | `default_mode` | `2` | One-based index of the default preset. |
 | `max_modes` | `16` | Maximum number of presets in a server profile. Also caps the number of local pma preset edits. |
@@ -132,13 +138,15 @@ Set client convars in `server.cfg` before `ensure sky_voice`.
 
 | Replicated convar | Use |
 | --- | --- |
-| `setr sky_voice_locale de` | Use the German menu. The default is `en`. [Translations](config/locales) |
+| `setr sky_voice_locale de` | Set the language of Voice Settings, HUD notices, and command suggestions. The default is `en`. [Translations](config/locales) |
 | `setr voice_inBitrate 64000` | Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`. |
 | `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
 | `setr voice_enableUi 0` | Start with the speaking range HUD hidden. Players can change this in Voice Settings. |
 | `voice_enableProximityCycle` and `voice_enableRadioAnim` | Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`. |
 | `voice_allowSetIntent` | Set to `0` to disable `voice_intent` on Legacy. Defaults to `1`. |
 | `setr voice_useNativeAudio true` | Enable native audio on Legacy when using Mumble submixes. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#submixes) |
+
+Use the same locale codes as Sky Jobs Base. Voice System supports `ar`, `cn`, `cz`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `pl`, `pt`, `rs`, `ru`, `se`, and `sl`.
 
 ## Megaphones and microphones
 
@@ -149,6 +157,8 @@ Server scripts can also pass a numeric distance in metres, including fractional 
 Fixed microphones are defined under `Config.Megaphone.Stations`. Set the `position` as a table with `x`, `y` and `z`, plus an interaction `radius` and a `profile`. Set `bucket` to restrict a station to an instance, or omit it to allow one speaker per routing bucket. The example `festival_stage` uses the Vespucci Beach Festival booth position. The server releases a station when its speaker leaves the radius or changes routing buckets. Spatial audio follows the speaker inside that radius.
 
 Set `Config.Megaphone.Target` to `"ox_target"` for third-eye interaction or `"none"` for the custom **E** prompt. The E prompt also takes over if Ox is unavailable. Set `interact = true` on each station players can toggle. The included festival station uses E by default. Choose `"code"` for server exports only. The server checks the station's access mode, interaction radius, routing bucket and occupancy.
+
+With **E** or Ox Target enabled, admins can stand at an event location and use `/voice_microphone place`. This creates a temporary station at their position and routing bucket. The default profile is `microphone`. Pass another configured profile if needed. The interaction radius comes from `Config.Megaphone.TemporaryStationRadius` and defaults to 2 m. Use `/voice_microphone remove` next to the station to remove it early. Temporary stations expire when the resource or server restarts.
 
 An inventory script can equip a portable profile from server code after checking item ownership and clear it on unequip. A stage script can activate a fixed station after granting access. Both exports are managed by the calling resource, which can release its own amplification. Stopping that resource also releases it.
 
@@ -262,7 +272,7 @@ See [client event examples](#sky-voice-client-events) for reading the initial st
 | `setPlayerMegaphone(serverId, profileOrDistance?)` | Apply a named portable profile or a numeric distance between 0.5 m and `Config.Megaphone.MaxCustomDistance`. Older calls can still pass `nil` or `false` to release amplification. |
 | `setPlayerMegaphoneState(serverId, enabled, profileOrDistance?)` | Pass `false` to release this resource's portable profile or station. For `true`, pass a profile name or a numeric distance. |
 | `setPlayerMegaphoneStation(serverId, stationId)` | Use a fixed microphone while the player is within its configured radius and routing bucket. |
-| `getMegaphoneStations()` | Get a table of configured stations by ID with `position`, `radius`, `bucket`, `profile` and `interact`. |
+| `getMegaphoneStations()` | Get permanent and temporary stations by ID with `position`, `radius`, `bucket`, `profile` and `interact`. |
 | `getPlayersInRadioChannel(channel, includeListeners?)` | Returns a map of primary members by server ID with their transmitting status. Pass `true` to include receive-only listeners with a `false` value. An empty or unknown channel yields an empty table. |
 | `addChannelCheck(channel, callback)` | Register the access check for a radio channel. The callback receives the joining server ID. A truthy result grants access, including for server assignments. |
 | `removeChannelCheck(channel)` | Remove the calling resource's channel check and reapply the channel's access rules. |
@@ -402,7 +412,7 @@ TriggerServerEvent("sky_voice:ptt", false)
 -- Read the admin profile with an optional read ID.
 TriggerServerEvent("sky_voice:admin:read", 1)
 
--- Save edits using the current revision from the admin response.
+-- Save edits using the current revision when in-game range editing is enabled.
 local function saveVoiceProfile(requestId, profile)
     TriggerServerEvent("sky_voice:admin:save", requestId, {
         revision = profile.revision,

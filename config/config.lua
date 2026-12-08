@@ -7,7 +7,8 @@ Config.Commands = {
     Radio = "voice_radio",
     Volume = "voice_volume",
     Intent = "voice_intent",
-    Mute = "voice_mute"
+    Mute = "voice_mute",
+    Microphone = "voice_microphone"
 }
 
 Config.RangeHud = {
@@ -35,6 +36,7 @@ Config.Megaphone = {
     Enabled = true,
     Target = "none", -- "none" uses E, "ox_target" uses Ox when available, "code" uses server exports only.
     MaxCustomDistance = 150.0,
+    TemporaryStationRadius = 2.0,
     Profiles = {
         megaphone = { distance = 35.0 },
         microphone = { distance = 80.0 }
@@ -51,6 +53,8 @@ Config.Megaphone = {
     }
 }
 
+-- When false, speaking range presets and their default are read from this file.
+Config.allow_ingame_range_edit = true
 Config.modes = {
     { name = "whisper", distance = 1.5 },
     { name = "normal", distance = 5.0 },

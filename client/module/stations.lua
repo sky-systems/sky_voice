@@ -1,10 +1,12 @@
 local resource = GetCurrentResourceName()
 local mode = Config.Megaphone.Target
+if not Config.Megaphone.Enabled or (mode ~= "none" and mode ~= "ox_target") then return end
+
 local labels = VoiceText.station
 local stations = {}
 for name, station in pairs(VoiceStations) do
     if station.interact then
-        stations[#stations + 1] = {
+        stations[name] = {
             name = name,
             position = station.position,
             radius = station.radius,
@@ -12,7 +14,6 @@ for name, station in pairs(VoiceStations) do
         }
     end
 end
-if #stations == 0 then return end
 
 local zones = {}
 local using_target = false
@@ -53,9 +54,18 @@ local function show_notice(text)
     end)
 end
 
+RegisterNetEvent("sky_voice:stationAdminResult", function(result, command)
+    if source ~= 65535 then return end
+    if result == "usage" then
+        show_notice(labels.admin.usage:format(command, command))
+    else
+        show_notice(labels.admin[result] or VoiceText.errors[result] or VoiceText.errors.invalid_setting)
+    end
+end)
+
 local function available(station)
     local state = VoiceClient.state
-    return state and not state.error and not VoiceClient.settings_open
+    return stations[station.name] == station and state and not state.error and not VoiceClient.settings_open
         and (not state.megaphone or state.interactive_station)
         and (station.bucket == nil or station.bucket == state.bucket)
 end
@@ -95,7 +105,7 @@ local function nearest_station()
     if not VoiceClient.state or VoiceClient.state.error or VoiceClient.settings_open then return end
     local position = GetEntityCoords(PlayerPedId())
     local nearest, best_distance
-    for _, station in ipairs(stations) do
+    for _, station in pairs(stations) do
         if available(station) then
             local distance = #(position - station.position)
             if distance <= station.radius and (not best_distance or distance < best_distance) then
@@ -107,12 +117,12 @@ local function nearest_station()
 end
 
 local function start_keys()
-    if keys_running then return end
+    if keys_running or using_target or stopping or not next(stations) then return end
     keys_running = true
     CreateThread(function()
         local station
         local next_scan = 0
-        while not stopping and not using_target do
+        while not stopping and not using_target and next(stations) do
             local now = GetGameTimer()
             if now >= next_scan then
                 station = nearest_station()
@@ -144,30 +154,56 @@ local function can_target(station, enabled)
     return #(target_position - station.position) <= station.radius
 end
 
+local function add_target(station)
+    local name = "sky_voice:station:" .. station.name
+    local function option(suffix, label, enabled)
+        return {
+            name = name .. suffix,
+            label = label,
+            distance = station.radius * 2,
+            canInteract = function() return can_target(station, enabled) end,
+            onSelect = function() use_station(station, not enabled) end
+        }
+    end
+    zones[station.name] = exports.ox_target:addSphereZone({
+        coords = station.position,
+        radius = station.radius,
+        drawSprite = false,
+        options = { option(":start", labels.start, false), option(":stop", labels.stop, true) }
+    })
+end
+
+local function remove_target(name)
+    local id = zones[name]
+    if id and exports.ox_target:zoneExists(id) then exports.ox_target:removeZone(id) end
+    zones[name] = nil
+end
+
 local function start_target()
     if using_target then return end
     using_target = true
     set_prompt(nil)
-    local target = exports.ox_target
-    for _, station in ipairs(stations) do
-        local name = "sky_voice:station:" .. station.name
-        local function option(suffix, label, enabled)
-            return {
-                name = name .. suffix,
-                label = label,
-                distance = station.radius * 2,
-                canInteract = function() return can_target(station, enabled) end,
-                onSelect = function() use_station(station, not enabled) end
-            }
-        end
-        zones[#zones + 1] = target:addSphereZone({
-            coords = station.position,
-            radius = station.radius,
-            drawSprite = false,
-            options = { option(":start", labels.start, false), option(":stop", labels.stop, true) }
-        })
-    end
+    for _, station in pairs(stations) do add_target(station) end
 end
+
+RegisterNetEvent("sky_voice:temporaryStations", function(snapshot)
+    if source ~= 65535 then return end
+    local target_ready = using_target and GetResourceState("ox_target") == "started"
+    for name in pairs(stations) do
+        if not VoiceStations[name] and not snapshot[name] then
+            stations[name] = nil
+            if target_ready then remove_target(name) end
+        end
+    end
+    for name, station in pairs(snapshot) do
+        if not stations[name] then
+            station.name = name
+            stations[name] = station
+            if target_ready then add_target(station) end
+        end
+    end
+    start_keys()
+end)
 
 AddEventHandler("onClientResourceStart", function(name)
     if name ~= resource and (name ~= "ox_target" or mode ~= "ox_target") then return end
@@ -186,9 +222,7 @@ AddEventHandler("onClientResourceStop", function(name)
     elseif name == resource then
         stopping = true
         if using_target and GetResourceState("ox_target") == "started" then
-            for _, id in ipairs(zones) do
-                if exports.ox_target:zoneExists(id) then exports.ox_target:removeZone(id) end
-            end
+            for name in pairs(zones) do remove_target(name) end
         end
         notice = nil
         set_prompt(nil)

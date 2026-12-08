@@ -5,6 +5,13 @@ VoiceLocales["en"] = {
     chat_suggestions = {
         Settings = { help = "Open or close Voice Settings." },
         Admin = { help = "Open Voice Management for the server." },
+        Microphone = {
+            help = "Place or remove a temporary microphone station.",
+            params = {
+                { name = "Action", help = "Use place or remove." },
+                { name = "Profile", help = "Optional for place. Defaults to microphone." }
+            }
+        },
         Cycle = { help = "Switch to the next speaking range." },
         Volume = {
             help = "Set the radio and phone call volume.",
@@ -100,6 +107,14 @@ VoiceLocales["en"] = {
         stop = "Turn microphone off",
         on = "Microphone on",
         off = "Microphone off",
+        admin = {
+            usage = "Use /%s place [profile] or /%s remove.",
+            placed = "Temporary microphone placed.",
+            removed = "Temporary microphone removed.",
+            already_here = "There is already a temporary microphone nearby.",
+            none_nearby = "Stand next to the temporary microphone to remove it.",
+            position_unavailable = "Your position is unavailable. Try again once you have spawned."
+        },
         errors = {
             megaphone_station = "This microphone station is unavailable.",
             megaphone_station_range = "Move closer to the microphone.",
@@ -131,6 +146,7 @@ VoiceLocales["en"] = {
         slow_down = "Please wait a moment.",
         timeout = "The server did not confirm the change.",
         admin_denied = "You do not have permission to change server settings.",
+        range_edit_disabled = "This server manages speaking ranges in its config file.",
         call_authorization_required = "The phone resource must authorize this call on the server.",
         unsupported_backend = "This option is unavailable on this voice backend.",
         invalid_profile = "Enter names and distinct speaking ranges.",

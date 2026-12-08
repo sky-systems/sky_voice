@@ -113,6 +113,7 @@ function showPane(next) {
 function applyLabels(message) {
     const { labels } = message;
     document.documentElement.lang = labels.language;
+    view.dir = labels.language === "ar" ? "rtl" : "ltr";
     for (const node of view.querySelectorAll("[data-label]")) {
         node.textContent = labels[node.dataset.label];
     }

@@ -5,6 +5,13 @@ VoiceLocales["de"] = {
     chat_suggestions = {
         Settings = { help = "Öffnet oder schließt die Voice-Einstellungen." },
         Admin = { help = "Öffnet die Voice-Verwaltung für den Server." },
+        Microphone = {
+            help = "Platziert oder entfernt ein temporäres Mikrofon.",
+            params = {
+                { name = "Aktion", help = "Nutze place oder remove." },
+                { name = "Profil", help = "Optional bei place. Standard ist microphone." }
+            }
+        },
         Cycle = { help = "Wechselt zur nächsten Sprechreichweite." },
         Volume = {
             help = "Stellt die Lautstärke für Funk und Telefon ein.",
@@ -100,6 +107,14 @@ VoiceLocales["de"] = {
         stop = "Mikrofon ausschalten",
         on = "Mikrofon eingeschaltet",
         off = "Mikrofon ausgeschaltet",
+        admin = {
+            usage = "Nutze /%s place [Profil] oder /%s remove.",
+            placed = "Temporäres Mikrofon platziert.",
+            removed = "Temporäres Mikrofon entfernt.",
+            already_here = "In der Nähe steht bereits ein temporäres Mikrofon.",
+            none_nearby = "Stell dich zum Entfernen direkt ans temporäre Mikrofon.",
+            position_unavailable = "Dein Standort ist erst nach dem Spawn verfügbar."
+        },
         errors = {
             megaphone_station = "Dieser Mikrofonplatz ist nicht verfügbar.",
             megaphone_station_range = "Stell dich direkt ans Mikrofon.",
@@ -131,6 +146,7 @@ VoiceLocales["de"] = {
         slow_down = "Warte einen Moment.",
         timeout = "Der Server hat die Änderung nicht bestätigt.",
         admin_denied = "Du darfst die Servereinstellungen nicht ändern.",
+        range_edit_disabled = "Dieser Server verwaltet Sprechreichweiten in der Config-Datei.",
         call_authorization_required = "Das Telefonscript muss den Anruf serverseitig freigeben.",
         unsupported_backend = "Diese Option ist mit diesem Voice-System nicht verfügbar.",
         invalid_profile = "Gib Namen und unterschiedliche Sprechreichweiten ein.",
