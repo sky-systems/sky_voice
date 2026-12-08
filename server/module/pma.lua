@@ -35,15 +35,41 @@ function VoiceServer.PublishPma(player, state)
     player.pma = state
 end
 
+local request_interval = 200
+
+local function apply_request(player, kind, channel)
+    player["pma_last_" .. kind] = GetGameTimer()
+    VoiceServer.RequestChannel(player, kind, channel)
+end
+
 local function player_request(kind, channel)
     local player = VoiceServer.players[tonumber(source)]
-    if not player then return end
-    local now = GetGameTimer()
-    local stamp = "pma_last_" .. kind
-    if player[stamp] and now - player[stamp] < 200 then return end
-    player[stamp] = now
+    local id = tonumber(channel)
+    if not player or not id or not (id >= 0 and id <= 2147483647) then return end
 
-    VoiceServer.RequestChannel(player, kind, channel)
+    local pending_key = "pma_pending_" .. kind
+    local pending = player[pending_key]
+    if pending then
+        pending.channel, pending.room = id, player[kind]
+        return
+    end
+
+    local last = player["pma_last_" .. kind]
+    local delay = last and request_interval - (GetGameTimer() - last) or 0
+    if delay <= 0 then
+        apply_request(player, kind, id)
+        return
+    end
+
+    -- Some radios leave the previous frequency and join the next in one action.
+    pending = { channel = id, room = player[kind] }
+    player[pending_key] = pending
+    SetTimeout(delay, function()
+        if VoiceServer.players[player.source] ~= player then return end
+        player[pending_key] = nil
+        if player[kind] ~= pending.room then return end
+        apply_request(player, kind, pending.channel)
+    end)
 end
 RegisterNetEvent("pma-voice:setPlayerRadio", function(channel) player_request("radio", channel) end)
 RegisterNetEvent("pma-voice:setPlayerCall", function(channel) player_request("call", channel) end)

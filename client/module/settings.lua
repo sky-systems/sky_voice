@@ -4,6 +4,19 @@ local shown_state
 local shown_mode_index
 local next_admin_read = 0
 local select_admin
+local empty_receive = {}
+local native_output = false
+local valid_outputs = { left = true, center = true, right = true }
+
+local function stored_output(kind)
+    local side = GetResourceKvpString(kind .. "_output")
+    return valid_outputs[side] and side or "center"
+end
+
+local outputs = {
+    radio = stored_output("radio"),
+    secondary_radio = stored_output("secondary_radio")
+}
 VoiceClient.volumes = {
     radio = tonumber(GetResourceKvpString("radio_volume")) or 60,
     call = tonumber(GetResourceKvpString("call_volume")) or 80,
@@ -17,6 +30,24 @@ for kind, percent in pairs(volumes) do
     if kind == "radio" or kind == "call" then LegacyVoice.SetVolume(kind, volumes[kind]) end
 end
 
+local function legacy_playback()
+    local state = VoiceClient.state
+    return state and not state.error and state.backend == "legacy"
+end
+
+local function refresh_radio_output()
+    local native = legacy_playback() and GetConvar("voice_useNativeAudio", "false")
+    local supported = native == "true" or native == "1"
+    if native_output == supported then return false end
+    native_output = supported
+    for kind, side in pairs(outputs) do
+        if not LegacyVoice.SetRadioOutput(kind, supported and side or "center") then
+            outputs[kind] = "center"
+        end
+    end
+    return true
+end
+
 local function send_settings(open_admin)
     shown_state = VoiceClient.state
     shown_mode_index = VoiceClient.local_mode_index
@@ -25,7 +56,12 @@ local function send_settings(open_admin)
         action = "sky_voice:settings",
         open = VoiceClient.settings_open == true,
         open_admin = open_admin,
-        state = shown_state and { backend = shown_state.backend, mode = shown_state.mode, error = shown_state.error },
+        state = shown_state and {
+            backend = shown_state.backend,
+            mode = shown_state.mode,
+            error = shown_state.error,
+            radio_receive = shown_state.radio_receive
+        },
         admin = admin and { modes = admin.modes, default_mode = admin.default_mode, revision = admin.revision },
         profile_revision = VoiceClient.profile_revision,
         mode_version = VoiceClient.mode_version,
@@ -35,7 +71,12 @@ local function send_settings(open_admin)
         max_proximity_distance = Config.max_proximity_distance,
         max_modes = Config.max_modes,
         hud = VoiceClient.hud,
-        call_volume = volumes.call,
+        playback = legacy_playback() and {
+            radio = volumes.radio,
+            call = volumes.call,
+            radio_output = native_output and outputs.radio or nil,
+            secondary_radio_output = native_output and outputs.secondary_radio or nil
+        },
         game_voice = game_voice
     })
 end
@@ -54,6 +95,7 @@ local function open_settings(open_admin)
         VoiceClient.ReleaseRadio()
         if not VoiceClient.state then VoiceClient.Sync() end
         VoiceClient.settings_open = true
+        refresh_radio_output()
         game_voice = VoiceClient.ReadGameVoiceSettings()
         VoiceClient.admin = nil
         SetNuiFocus(true, true)
@@ -103,23 +145,44 @@ RegisterNUICallback("change", function(data, cb)
         else
             cb({ ok = false, error = "invalid_setting" })
         end
-    elseif data.kind == "admin" then
-        VoiceClient.Request("admin", data.value, cb)
+    elseif data.kind == "admin" or data.kind == "radio_receive" then
+        VoiceClient.Request(data.kind, data.value, cb)
     else
         cb({ ok = false, error = "invalid_setting" })
     end
 end)
 
+local function can_edit_playback(data)
+    return VoiceClient.settings_open and legacy_playback() and type(data) == "table"
+end
+
 RegisterNUICallback("volume", function(data, cb)
-    local state = VoiceClient.state
-    if not VoiceClient.settings_open or not state or state.error or state.backend ~= "legacy"
-        or type(data) ~= "table" or data.kind ~= "call" then
+    if not can_edit_playback(data) or (data.kind ~= "radio" and data.kind ~= "call") then
         cb({ ok = false, error = "invalid_setting" })
         return
     end
 
-    local ok, failure = VoiceClient.SetVolume("call", data.value)
+    local ok, failure = VoiceClient.SetVolume(data.kind, data.value)
     cb({ ok = ok, error = failure })
+end)
+
+RegisterNUICallback("radioOutput", function(data, cb)
+    if not can_edit_playback(data) or not valid_outputs[data.value] or not outputs[data.kind] then
+        cb({ ok = false, error = "invalid_setting" })
+        return
+    end
+    if not native_output then
+        cb({ ok = false, error = "unsupported_backend" })
+        return
+    end
+    if not LegacyVoice.SetRadioOutput(data.kind, data.value) then
+        cb({ ok = false, error = "radio_output_unavailable" })
+        return
+    end
+
+    outputs[data.kind] = data.value
+    SetResourceKvp(data.kind .. "_output", data.value)
+    cb({ ok = true })
 end)
 
 function VoiceClient.SetVolume(kind, value)
@@ -132,16 +195,20 @@ function VoiceClient.SetVolume(kind, value)
     volumes[kind] = percent
     SetResourceKvp(("%s_volume"):format(kind), tostring(percent))
     LocalPlayer.state:set(kind, percent, true)
-    if kind == "call" and VoiceClient.settings_open then send_settings() end
+    if (kind == "radio" or kind == "call") and VoiceClient.settings_open then send_settings() end
     return true
 end
 
 AddEventHandler("sky_voice:stateChanged", function()
+    local output_changed = refresh_radio_output()
     if not VoiceClient.settings_open then return end
 
     local state = VoiceClient.state
-    if not shown_state or not state or state.backend ~= shown_state.backend or state.error ~= shown_state.error
-        or state.mode ~= shown_state.mode or VoiceClient.local_mode_index ~= shown_mode_index then
+    local receive = state and state.radio_receive or empty_receive
+    local previous = shown_state and shown_state.radio_receive or empty_receive
+    if output_changed or not shown_state or not state or state.backend ~= shown_state.backend or state.error ~= shown_state.error
+        or state.mode ~= shown_state.mode or VoiceClient.local_mode_index ~= shown_mode_index
+        or receive.radio ~= previous.radio or receive.secondary_radio ~= previous.secondary_radio then
         send_settings()
     end
 end)

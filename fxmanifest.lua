@@ -24,7 +24,8 @@ server_scripts {
     "server/module/phone.lua",
     "server/module/pma.lua",
     "server/module/moderation.lua",
-    "server/module/megaphone.lua"
+    "server/module/megaphone.lua",
+    "server/module/chat.lua"
 }
 
 client_scripts {
@@ -39,7 +40,8 @@ client_scripts {
     "client/module/stations.lua",
     "client/module/radio.lua",
     "client/module/settings.lua",
-    "client/module/pma.lua"
+    "client/module/pma.lua",
+    "client/module/chat.lua"
 }
 
 ui_page "ui/index.html"

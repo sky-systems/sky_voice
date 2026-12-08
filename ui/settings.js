@@ -12,9 +12,10 @@ const rangeHudReading = document.getElementById("range-hud-reading");
 const rangeHudMode = document.getElementById("range-hud-mode");
 const rangeHudDistance = document.getElementById("range-hud-distance");
 const rangeHudStatus = document.getElementById("range-hud-status");
-const rangeHudRadios = document.getElementById("range-hud-radios");
+const rangeHudConnections = document.getElementById("range-hud-connections");
 const rangeHudRadio = document.getElementById("range-hud-radio");
 const rangeHudSecondaryRadio = document.getElementById("range-hud-secondary-radio");
+const rangeHudCall = document.getElementById("range-hud-call");
 const muteHud = document.getElementById("mute-hud");
 const muteHudTitle = document.getElementById("mute-hud-title");
 const muteDurationLabel = document.getElementById("mute-duration-label");
@@ -45,8 +46,13 @@ const status = document.getElementById("status");
 const error = document.getElementById("error");
 const modes = document.getElementById("modes");
 const playback = document.getElementById("playback");
-const callVolume = document.getElementById("call-volume");
-const callVolumeReading = document.getElementById("call-volume-reading");
+const radioOutputs = document.getElementById("radio-outputs");
+const radioReception = document.getElementById("radio-reception");
+const receiveButtons = radioReception.querySelectorAll("button");
+const playbackFields = Array.from(playback.querySelectorAll("input, select"), (input) => {
+    const reading = playback.querySelector(`output[for="${input.id}"]`);
+    return { input, reading, key: reading ? input.name : input.name + "_output" };
+});
 
 let data;
 let session = 0;
@@ -75,6 +81,7 @@ function setBusy(value) {
     busy = value;
     controls.setAttribute("aria-busy", String(value));
     for (const button of modeButtons) button.disabled = value;
+    for (const button of receiveButtons) button.disabled = value;
     for (const input of hudInputs) input.disabled = value;
     hudReset.disabled = value;
     for (const field of serverForm.elements) field.disabled = value;
@@ -221,7 +228,7 @@ function render(message) {
     if (wasOpen !== message.open) {
         session += 1;
         busy = false;
-        callVolume.disabled = false;
+        for (const { input } of playbackFields) input.disabled = false;
         showError();
         saveStatus.hidden = true;
         if (!wasOpen) gameSettings.open = false;
@@ -242,14 +249,27 @@ function render(message) {
     renderHudSettings(message.hud);
     if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
 
+    playback.hidden = !message.playback;
+    radioOutputs.hidden = !message.playback?.radio_output;
+    for (const field of playbackFields) {
+        const value = message.playback?.[field.key];
+        if (value !== undefined && !field.input.disabled && (!wasOpen || document.activeElement !== field.input)) {
+            setPlaybackField(field, value);
+        }
+    }
+    const reception = state?.radio_receive;
+    radioReception.hidden = !reception;
+    if (reception) {
+        for (const button of receiveButtons) {
+            const enabled = reception[button.dataset.radioSlot];
+            button.setAttribute("aria-pressed", String(enabled));
+            button.textContent = enabled ? labels.enabled : labels.disabled;
+        }
+    }
+
     if (state && !state.error) {
         for (const [index, button] of modeButtons.entries()) {
             button.setAttribute("aria-pressed", String((message.mode_index || state.mode) === index + 1));
-        }
-        playback.hidden = state.backend !== "legacy";
-        if (!playback.hidden) {
-            if (document.activeElement !== callVolume || !wasOpen) callVolume.value = message.call_volume;
-            callVolumeReading.value = callVolume.value + "%";
         }
     }
     setBusy(busy);
@@ -332,33 +352,45 @@ for (const input of hudInputs) {
         change("hud", { key: input.name, value });
     });
 }
+for (const button of receiveButtons) {
+    button.addEventListener("click", () => {
+        const slot = button.dataset.radioSlot;
+        const enabled = data.state?.radio_receive?.[slot];
+        if (typeof enabled === "boolean") change("radio_receive", { slot, enabled: !enabled });
+    });
+}
 view.addEventListener("click", (event) => {
     if (event.target === view) closeSettings();
 });
 
-callVolume.addEventListener("input", () => {
-    callVolumeReading.value = callVolume.value + "%";
-});
-callVolume.addEventListener("change", async () => {
-    const value = Number(callVolume.value);
-    const currentSession = session;
-    callVolume.disabled = true;
-    try {
-        const result = await post("volume", { kind: "call", value });
-        if (session === currentSession) {
-            if (result.ok) data.call_volume = value;
-            showError(result.ok ? undefined : result.error);
+function setPlaybackField({ input, reading }, value) {
+    input.value = value;
+    if (reading) reading.value = input.value + "%";
+}
+
+for (const field of playbackFields) {
+    const { input, reading, key } = field;
+    if (reading) input.addEventListener("input", () => { reading.value = input.value + "%"; });
+    input.addEventListener("change", async () => {
+        const value = reading ? Number(input.value) : input.value;
+        const currentSession = session;
+        input.disabled = true;
+        try {
+            const result = await post(reading ? "volume" : "radioOutput", { kind: input.name, value });
+            if (session === currentSession && data.playback) {
+                if (result.ok) data.playback[key] = value;
+                showError(result.ok ? undefined : result.error);
+            }
+        } catch {
+            if (session === currentSession) showError("timeout");
+        } finally {
+            if (session === currentSession) {
+                if (data.playback?.[key] !== undefined) setPlaybackField(field, data.playback[key]);
+                input.disabled = false;
+            }
         }
-    } catch {
-        if (session === currentSession) showError("timeout");
-    } finally {
-        if (session === currentSession) {
-            callVolume.value = data.call_volume;
-            callVolumeReading.value = callVolume.value + "%";
-            callVolume.disabled = false;
-        }
-    }
-});
+    });
+}
 
 document.addEventListener("keydown", (event) => {
     if (view.hidden || event.defaultPrevented) return;
@@ -396,9 +428,15 @@ function layoutHud() {
     muteAnchor.hidden = muteHud.hidden && (!shared || rangeHud.hidden);
 }
 
+function renderHudLabel(element, value) {
+    const text = value || "";
+    if (element.textContent !== text) element.textContent = text;
+    element.hidden = !text;
+}
+
 function renderRangeHud({
     visible, position, label, distance, language, unit, voice_state: voiceState, voice_reason: voiceReason,
-    radio, secondary_radio: secondaryRadio, radio_transmitting: radioTransmitting
+    radio, secondary_radio: secondaryRadio, radio_transmitting: radioTransmitting, call
 }) {
     const hasRange = typeof label === "string" && Number.isFinite(distance);
     if (hasRange) {
@@ -407,19 +445,18 @@ function renderRangeHud({
         if (rangeHudDistance.textContent !== distanceText) rangeHudDistance.textContent = distanceText;
     }
     rangeHudReading.hidden = !hasRange;
-    if (rangeHudStatus.textContent !== (voiceReason || "")) rangeHudStatus.textContent = voiceReason || "";
-    rangeHudStatus.hidden = !voiceReason;
+    renderHudLabel(rangeHudStatus, voiceReason);
     rangeHudPrimary.hidden = !hasRange && !voiceReason;
     rangeHud.dataset.voiceState = voiceState || "idle";
-    if (rangeHudRadio.textContent !== (radio || "")) rangeHudRadio.textContent = radio || "";
-    if (rangeHudSecondaryRadio.textContent !== (secondaryRadio || "")) rangeHudSecondaryRadio.textContent = secondaryRadio || "";
-    rangeHudRadio.hidden = !radio;
-    rangeHudSecondaryRadio.hidden = !secondaryRadio;
-    rangeHudRadios.hidden = !radio && !secondaryRadio;
+    renderHudLabel(rangeHudRadio, radio);
+    renderHudLabel(rangeHudSecondaryRadio, secondaryRadio);
+    renderHudLabel(rangeHudCall, call);
+    const hasConnection = Boolean(radio || secondaryRadio || call);
+    rangeHudConnections.hidden = !hasConnection;
     rangeHudRadio.dataset.transmitting = String(radioTransmitting === true);
 
     const nextPosition = position || "bottom-right";
-    const hidden = visible === false || (!hasRange && !voiceReason && !radio && !secondaryRadio);
+    const hidden = visible === false || (!hasRange && !voiceReason && !hasConnection);
     if (rangeAnchor.dataset.position !== nextPosition || rangeHud.hidden !== hidden) {
         rangeAnchor.dataset.position = nextPosition;
         rangeHud.hidden = hidden;

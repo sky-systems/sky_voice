@@ -36,6 +36,33 @@ function VoiceServer.RequestCall(player, value)
     return failure
 end
 
+exports("setCallChannelMode", function(call_id, mode, distance)
+    local owner = GetInvokingResource()
+    local rooms = owner and calls[owner]
+    return VoiceChannels.SetRoomMode(rooms and rooms[tonumber(call_id)], mode, distance)
+end)
+
+exports("setPlayerCallMuted", function(value, muted)
+    if type(muted) ~= "boolean" then return false, "invalid_setting" end
+    local player_src = VoiceServer.ConnectedPlayer(value)
+    local player = player_src and VoiceServer.players[player_src]
+    local room = player and player.call
+    if not room then return false, "not_ready" end
+    local owner = GetInvokingResource()
+    if not owner or calls[owner] ~= room.registry then return false, "call_busy" end
+
+    local active = not muted
+    if room.members[player_src] ~= active then
+        if VoiceServer.enhanced then
+            SetPlayerMutedInVoiceChannel(room.channel, player_src, player.muted or muted)
+        end
+        room.members[player_src] = active
+        VoiceServer.Publish(player)
+        VoiceChannels.Notify(room, player_src, active)
+    end
+    return true
+end)
+
 AddEventHandler("onResourceStop", function(name)
     local rooms = calls[name]
     if not rooms then return end

@@ -1,4 +1,4 @@
-EnhancedVoice = {}
+EnhancedVoice = { radio_receive_supported = type(SetPlayerDeafInVoiceChannel) == "function" }
 
 local channels = {}
 local proximity_by_bucket = {}
@@ -62,6 +62,33 @@ function EnhancedVoice.SetProximity(player_src, bucket, distance, muted)
     return false, "not_ready"
 end
 
+function EnhancedVoice.JoinRoom(player, room, slot, muted)
+    local src = player.source
+    AddPlayerToVoiceChannel(room.channel, src)
+    if muted then SetPlayerMutedInVoiceChannel(room.channel, src, true) end
+
+    local deaf = player[slot .. "_deaf"] == true
+    local promoted = slot == "radio" and player.secondary_radio == room
+    if EnhancedVoice.radio_receive_supported and (deaf or promoted) then
+        SetPlayerDeafInVoiceChannel(room.channel, src, deaf)
+    end
+end
+
+function EnhancedVoice.SetRadioReceive(player, slot, enabled)
+    if not EnhancedVoice.radio_receive_supported then return "unsupported_backend" end
+    if (slot ~= "radio" and slot ~= "secondary_radio") or type(enabled) ~= "boolean" then
+        return "invalid_setting"
+    end
+
+    local key = slot .. "_deaf"
+    local deaf = not enabled
+    if (player[key] == true) == deaf then return end
+
+    local room = player[slot]
+    if room then SetPlayerDeafInVoiceChannel(room.channel, player.source, deaf) end
+    player[key] = deaf or nil
+end
+
 function EnhancedVoice.SetMuted(player)
     local room = proximity_by_player[player.source]
     if room then SetPlayerMutedInVoiceChannel(room.channel, player.source, player.muted) end
@@ -69,7 +96,7 @@ function EnhancedVoice.SetMuted(player)
         SetPlayerMutedInVoiceChannel(player.radio.channel, player.source, player.muted or not player.transmitting)
     end
     if player.call then
-        SetPlayerMutedInVoiceChannel(player.call.channel, player.source, player.muted)
+        SetPlayerMutedInVoiceChannel(player.call.channel, player.source, player.muted or player.call.members[player.source] == false)
     end
 end
 

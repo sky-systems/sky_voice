@@ -4,6 +4,10 @@ local resource = GetCurrentResourceName()
 local mode_key = "proximity_mode_name"
 local previous_preference = Config.modes[GetResourceKvpInt("proximity_mode")]
 local preferred_mode = GetResourceKvpString(mode_key) or (previous_preference and previous_preference.name)
+local preferred_radio_receive = {
+    radio = GetResourceKvpString("radio_receive") ~= "false",
+    secondary_radio = GetResourceKvpString("secondary_radio_receive") ~= "false"
+}
 local next_request = GetGameTimer()
 local pending
 local last_sync
@@ -108,7 +112,7 @@ function VoiceClient.Sync()
     local now = GetGameTimer()
     if last_sync and now - last_sync < 500 then return end
     last_sync = now
-    TriggerServerEvent("sky_voice:ready", preferred_mode)
+    TriggerServerEvent("sky_voice:ready", preferred_mode, preferred_radio_receive)
 end
 
 RegisterNetEvent("sky_voice:state", function(state, request_id, failure)
@@ -117,12 +121,22 @@ RegisterNetEvent("sky_voice:state", function(state, request_id, failure)
     VoiceClient.state = state
 
     if not state.error then
-        if pending and pending.id == request_id and pending.kind == "mode" and not failure then
-            preferred_mode = state.mode_name
-            SetResourceKvp(mode_key, preferred_mode)
+        if pending and pending.id == request_id and not failure then
+            if pending.kind == "mode" then
+                preferred_mode = state.mode_name
+                SetResourceKvp(mode_key, preferred_mode)
+            elseif pending.kind == "radio_receive" and state.radio_receive then
+                for slot, enabled in pairs(state.radio_receive) do
+                    if preferred_radio_receive[slot] ~= enabled then
+                        preferred_radio_receive[slot] = enabled
+                        SetResourceKvp(slot .. "_receive", tostring(enabled))
+                    end
+                end
+            end
         end
         if state.backend == "legacy" then
             if previous and previous.radio ~= state.radio then LegacyVoice.SetRoster("radio", {}) end
+            if previous and previous.secondary_radio ~= state.secondary_radio then LegacyVoice.SetRoster("secondary_radio", {}) end
             if previous and previous.call ~= state.call then LegacyVoice.SetRoster("call", {}) end
         end
     end
@@ -165,8 +179,12 @@ end)
 RegisterNetEvent("sky_voice:member", function(kind, room, player_src, active)
     if source ~= 65535 then return end
     local state = VoiceClient.state
-    if state and state.backend == "legacy" and state[kind] == room then
-        LegacyVoice.SetMember(kind, player_src, active)
+    if state and state.backend == "legacy" then
+        if state[kind] == room then
+            LegacyVoice.SetMember(kind, player_src, active)
+        elseif kind == "radio" and state.secondary_radio == room then
+            LegacyVoice.SetMember("secondary_radio", player_src, active)
+        end
     end
 end)
 

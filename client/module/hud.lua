@@ -32,6 +32,7 @@ local range_label
 local range_distance
 local range_voice = "idle"
 local primary_radio, secondary_radio, radio_transmitting = 0, 0, false
+local in_call = false
 local mute_visible = false
 local mute_duration
 local mute_reason
@@ -47,7 +48,7 @@ local function send_range_hud()
     SendNUIMessage({
         action = "sky_voice:rangeHud",
         visible = hud.range_enabled and (range_label ~= nil or reason ~= nil
-            or primary_radio ~= 0 or secondary_radio ~= 0),
+            or primary_radio ~= 0 or secondary_radio ~= 0 or in_call),
         position = hud.range_position,
         label = range_label,
         distance = range_distance,
@@ -57,7 +58,8 @@ local function send_range_hud()
         voice_reason = reason,
         radio = radio_label(primary_radio, VoiceText.hud_radio),
         secondary_radio = radio_label(secondary_radio, VoiceText.hud_secondary_radio),
-        radio_transmitting = radio_transmitting
+        radio_transmitting = radio_transmitting,
+        call = in_call and VoiceText.hud_call or nil
     })
 end
 
@@ -152,9 +154,12 @@ AddEventHandler("sky_voice:stateChanged", function()
     local primary = available and state.radio or 0
     local secondary = available and state.secondary_radio or 0
     local transmitting = primary ~= 0 and state.transmitting == true
-    local radio_changed = primary ~= primary_radio or secondary ~= secondary_radio or transmitting ~= radio_transmitting
+    local call_active = available and (state.call or 0) > 0 or false
+    local connections_changed = primary ~= primary_radio or secondary ~= secondary_radio
+        or transmitting ~= radio_transmitting or call_active ~= in_call
     primary_radio, secondary_radio, radio_transmitting = primary, secondary, transmitting
+    in_call = call_active
     watch_range_voice()
-    if radio_changed and hud.range_enabled then send_range_hud() end
+    if connections_changed and hud.range_enabled then send_range_hud() end
     update_mute_hud()
 end)

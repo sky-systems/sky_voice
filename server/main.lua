@@ -64,12 +64,19 @@ local function snapshot(player)
     local mode = player and player.mode or VoiceRanges.default_mode
     local mute = player and player.mute_info
     local megaphone = player and player.megaphone
+    local radio_receive
+    if player and enhanced and EnhancedVoice.radio_receive_supported then
+        radio_receive = { radio = not player.radio_deaf, secondary_radio = not player.secondary_radio_deaf }
+    end
     return {
         backend = backend,
         mode = mode,
         mode_name = VoiceRanges.modes[mode].name,
         radio = player and player.radio and player.radio.id or 0,
+        secondary_radio = player and player.secondary_radio and player.secondary_radio.id or 0,
+        radio_receive = radio_receive,
         call = player and player.call and player.call.id or 0,
+        call_muted = player and player.call and player.call.members[player.source] == false or false,
         transmitting = player and player.transmitting or false,
         muted = player and player.muted or false,
         mute_duration = mute and mute.duration,
@@ -131,7 +138,7 @@ local function set_mode(player, mode)
     player.mode = mode
 end
 
-RegisterNetEvent("sky_voice:ready", function(preferred_mode)
+RegisterNetEvent("sky_voice:ready", function(preferred_mode, radio_receive)
     local player_src = VoiceServer.ConnectedPlayer(source)
     if not player_src then return end
     local player, failure = VoiceServer.GetOrJoin(player_src, preferred_mode)
@@ -144,14 +151,19 @@ RegisterNetEvent("sky_voice:ready", function(preferred_mode)
 
     local now = GetGameTimer()
     if player.last_sync and now - player.last_sync < 500 then return end
-    local mode = VoiceRanges.mode_indices[preferred_mode] or math.tointeger(preferred_mode)
-    if not player.last_sync and VoiceRanges.modes[mode] and mode ~= player.mode then
-        set_mode(player, mode)
+    if not player.last_sync then
+        local mode = VoiceRanges.mode_indices[preferred_mode] or math.tointeger(preferred_mode)
+        if VoiceRanges.modes[mode] and mode ~= player.mode then set_mode(player, mode) end
+        if enhanced and type(radio_receive) == "table" then
+            EnhancedVoice.SetRadioReceive(player, "radio", radio_receive.radio)
+            EnhancedVoice.SetRadioReceive(player, "secondary_radio", radio_receive.secondary_radio)
+        end
     end
     player.last_sync = now
     TriggerClientEvent("sky_voice:profile", player_src, VoiceSettings)
     VoiceServer.Publish(player)
     VoiceChannels.SendRoster(player, "radio")
+    VoiceChannels.SendRoster(player, "secondary_radio")
     VoiceChannels.SendRoster(player, "call")
 end)
 
@@ -177,6 +189,12 @@ RegisterNetEvent("sky_voice:settings", function(request_id, kind, value)
             VoiceServer.Publish(player, request_id, set_mode(player, choice))
             return
         end
+    end
+    if kind == "radio_receive" and type(value) == "table" then
+        local failure = "unsupported_backend"
+        if enhanced then failure = EnhancedVoice.SetRadioReceive(player, value.slot, value.enabled) end
+        VoiceServer.Publish(player, request_id, failure)
+        return
     end
     VoiceServer.Publish(player, request_id, "invalid_setting")
 end)
@@ -210,6 +228,7 @@ AddEventHandler("playerDropped", function()
     local player_src = tonumber(source)
     local player = players[player_src]
     if not player then return end
+    VoiceServer.LeaveSecondaryRadio(player)
     VoiceChannels.Move(player, "radio", nil, 0)
     VoiceChannels.Move(player, "call", nil, 0)
     if enhanced then EnhancedVoice.LeaveProximity(player_src) end

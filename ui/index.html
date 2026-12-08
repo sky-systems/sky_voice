@@ -23,9 +23,10 @@
                 </span>
                 <span id="range-hud-status" class="range-hud-status" hidden></span>
             </span>
-            <span id="range-hud-radios" class="range-hud-radios" hidden>
+            <span id="range-hud-connections" class="range-hud-connections" hidden>
                 <span id="range-hud-radio" hidden></span>
                 <span id="range-hud-secondary-radio" hidden></span>
+                <span id="range-hud-call" hidden></span>
             </span>
         </aside>
     </div>
@@ -64,11 +65,51 @@
                             <div id="modes" class="modes"></div>
                         </section>
 
-                        <div id="playback" class="group volume-row" hidden>
-                            <label for="call-volume" data-label="call_volume"></label>
-                            <input id="call-volume" type="range" min="0" max="100">
-                            <output id="call-volume-reading" for="call-volume"></output>
+                        <div id="playback" class="group" hidden>
+                            <div class="volume-row">
+                                <label for="radio-volume" data-label="radio_volume"></label>
+                                <input id="radio-volume" name="radio" type="range" min="0" max="100">
+                                <output for="radio-volume"></output>
+                            </div>
+                            <div class="volume-row">
+                                <label for="call-volume" data-label="call_volume"></label>
+                                <input id="call-volume" name="call" type="range" min="0" max="100">
+                                <output for="call-volume"></output>
+                            </div>
+                            <div id="radio-outputs" class="radio-outputs" hidden>
+                                <div class="setting-row">
+                                    <label for="radio-output" data-label="radio_output"></label>
+                                    <select id="radio-output" name="radio">
+                                        <option value="left" data-label="output_left"></option>
+                                        <option value="center" data-label="output_center"></option>
+                                        <option value="right" data-label="output_right"></option>
+                                    </select>
+                                </div>
+                                <div class="setting-row">
+                                    <label for="secondary-radio-output" data-label="secondary_radio_output"></label>
+                                    <select id="secondary-radio-output" name="secondary_radio">
+                                        <option value="left" data-label="output_left"></option>
+                                        <option value="center" data-label="output_center"></option>
+                                        <option value="right" data-label="output_right"></option>
+                                    </select>
+                                </div>
+                            </div>
                         </div>
+                        <section id="radio-reception" class="group" aria-labelledby="radio-reception-title" hidden>
+                            <h2 id="radio-reception-title" data-label="radio_receive"></h2>
+                            <div class="radio-outputs">
+                                <div class="setting-row">
+                                    <span id="primary-radio-label" data-label="primary_radio"></span>
+                                    <button type="button" class="small-action radio-switch" data-radio-slot="radio"
+                                        aria-labelledby="primary-radio-label" aria-pressed="true"></button>
+                                </div>
+                                <div class="setting-row">
+                                    <span id="secondary-radio-label" data-label="secondary_radio"></span>
+                                    <button type="button" class="small-action radio-switch" data-radio-slot="secondary_radio"
+                                        aria-labelledby="secondary-radio-label" aria-pressed="true"></button>
+                                </div>
+                            </div>
+                        </section>
                     </div>
                     <section id="hud-settings" class="group" aria-labelledby="hud-title" hidden>
                         <div class="group-heading">
@@ -115,7 +156,7 @@
                             </div>
                             <div id="distances" class="distances"></div>
                         </section>
-                        <div class="group server-row">
+                        <div class="group setting-row">
                             <label for="default-mode" data-label="default_mode"></label>
                             <select id="default-mode"></select>
                         </div>

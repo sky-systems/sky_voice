@@ -24,6 +24,13 @@ Config.MuteHud = {
 -- Set to false to manage voice_inBitrate in server.cfg.
 Config.VoiceBitrate = 64000
 
+-- Enhanced only. Non-spatial channels reach members at any distance.
+-- Spatial channels use 3D audio. The player's speaking range also limits reception.
+Config.EnhancedChannels = {
+    Radio = { Mode = "non-spatial", MaxDistance = 25.0 },
+    Call = { Mode = "non-spatial", MaxDistance = 25.0 }
+}
+
 Config.Megaphone = {
     Enabled = true,
     Target = "none", -- "none" uses E, "ox_target" uses Ox when available, "code" uses server exports only.
@@ -55,8 +62,8 @@ Config.max_proximity_distance = 50.0
 Config.mode_key = "F11"
 Config.radio_key = "LMENU"
 
--- Higher channels require ACE sky_voice.radio.<channel> or a server export.
 Config.public_radio_limit = 99
+Config.allow_radio_ace = false -- Enable sky_voice.radio.<channel> for client joins.
 Config.max_radio_channel = 9999
 Config.legacy_interval_ms = 200
 

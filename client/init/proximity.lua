@@ -8,13 +8,17 @@ local send_range = VoiceRanges.modes[VoiceRanges.default_mode].distance
 local receive_range = math.max(VoiceRanges.max_mode_distance, VoiceRanges.max_megaphone_distance)
 local enabled = false
 local transmitting = false
+local call_muted = false
 local nearby = {}
 local direct = {}
 local overrides = {}
 local effects = {}
 local listeners = {}
 local rosters = { radio = {}, call = {} }
-local radio_talkers = {}
+local radio_kinds = { "radio", "secondary_radio" }
+local radio_talkers = { radio = {}, secondary_radio = {} }
+local radio_outputs = {}
+local stereo_submixes = {}
 local volume = { radio = 0.6, call = 0.8 }
 local proximity_scan = 0
 
@@ -76,21 +80,27 @@ local function update_remote()
     -- Calls take precedence when a player is also transmitting on the radio.
     for player_src, active in pairs(rosters.call) do
         if player_src ~= own_player and MumbleGetVoiceChannelFromServerId(player_src) ~= -1 then
-            next_direct[player_src] = true
+            if not call_muted then next_direct[player_src] = true end
             if active then
                 next_overrides[player_src] = volume.call
                 next_effects[player_src] = LegacyVoice.effects.call
             end
         end
     end
-    for player_src, active in pairs(transmitting and rosters.radio or radio_talkers) do
-        local receiving = active and next_overrides[player_src] == nil
-        if player_src ~= own_player and (transmitting or receiving)
-            and (next_direct[player_src] or MumbleGetVoiceChannelFromServerId(player_src) ~= -1) then
-            if transmitting then next_direct[player_src] = true end
-            if receiving then
+    if transmitting then
+        for player_src in pairs(rosters.radio) do
+            if player_src ~= own_player and (next_direct[player_src] or MumbleGetVoiceChannelFromServerId(player_src) ~= -1) then
+                next_direct[player_src] = true
+            end
+        end
+    end
+    for _, kind in ipairs(radio_kinds) do
+        local effect = radio_outputs[kind] or LegacyVoice.effects.radio
+        for player_src in pairs(radio_talkers[kind]) do
+            if player_src ~= own_player and next_overrides[player_src] == nil
+                and (next_direct[player_src] or MumbleGetVoiceChannelFromServerId(player_src) ~= -1) then
                 next_overrides[player_src] = volume.radio
-                next_effects[player_src] = LegacyVoice.effects.radio
+                next_effects[player_src] = effect
             end
         end
     end
@@ -181,7 +191,8 @@ local function tick()
     end
 
     update_nearby()
-    if next(rosters.call) or next(radio_talkers) or (transmitting and next(rosters.radio))
+    if next(rosters.call) or next(radio_talkers.radio) or next(radio_talkers.secondary_radio)
+        or (transmitting and next(rosters.radio))
         or next(LegacyVoice.muted) or next(LegacyVoice.custom_effects) then
         update_remote()
     end
@@ -198,10 +209,11 @@ function LegacyVoice.Apply(state, distance)
     local max_distance = math.max(VoiceRanges.max_mode_distance, VoiceRanges.max_megaphone_distance, distance)
     local range_changed = send_range ~= distance
     local receive_changed = receive_range ~= max_distance
-    local talk_changed = transmitting ~= state.transmitting
+    local routes_changed = transmitting ~= state.transmitting or call_muted ~= state.call_muted
     send_range = distance
     receive_range = max_distance
     transmitting = state.transmitting
+    call_muted = state.call_muted
 
     if not enabled then
         enabled = true
@@ -217,7 +229,7 @@ function LegacyVoice.Apply(state, distance)
             update_nearby()
         end
         if range_changed or receive_changed then MumbleSetAudioOutputDistance(receive_range) end
-        if talk_changed then update_remote() end
+        if routes_changed then update_remote() end
     end
 end
 
@@ -227,23 +239,29 @@ function LegacyVoice.UpdateAudio(refresh_nearby)
 end
 
 function LegacyVoice.SetRoster(kind, members)
-    local roster = {}
-    local talkers = kind == "radio" and {} or nil
+    local roster = rosters[kind] and {}
+    local talkers = radio_talkers[kind] and {}
     for player_src, active in pairs(members) do
         local id = tonumber(player_src)
-        roster[id] = active
+        if roster then roster[id] = active end
         if talkers and active then talkers[id] = true end
     end
-    rosters[kind] = roster
-    if talkers then radio_talkers = talkers end
+    if roster then rosters[kind] = roster end
+    if talkers then radio_talkers[kind] = talkers end
     update_remote()
 end
 
 function LegacyVoice.SetMember(kind, player_src, active)
     local members = rosters[kind]
-    if members[player_src] == active then return end
-    members[player_src] = active
-    if kind == "radio" then radio_talkers[player_src] = active and true or nil end
+    local talkers = radio_talkers[kind]
+    local talking = active and true or nil
+    if members then
+        if members[player_src] == active then return end
+        members[player_src] = active
+    elseif not talkers or talkers[player_src] == talking then
+        return
+    end
+    if talkers then talkers[player_src] = talking end
     update_remote()
 end
 
@@ -252,6 +270,27 @@ function LegacyVoice.SetVolume(kind, percent)
     if volume[kind] == gain then return end
     volume[kind] = gain
     update_remote()
+end
+
+function LegacyVoice.SetRadioOutput(kind, side)
+    local submix
+    if side ~= "center" then
+        submix = stereo_submixes[side]
+        if not submix then
+            submix = CreateAudioSubmix("sky_voice_radio_" .. side)
+            if submix < 0 then return false end
+            local left = side == "left" and 1.0 or 0.0
+            local right = side == "right" and 1.0 or 0.0
+            AddAudioSubmixOutput(submix, 1)
+            SetAudioSubmixOutputVolumes(submix, 0, left, right, left, right, 0.0, 0.0)
+            stereo_submixes[side] = submix
+        end
+    end
+    if radio_outputs[kind] ~= submix then
+        radio_outputs[kind] = submix
+        update_remote()
+    end
+    return true
 end
 
 function LegacyVoice.Stop()

@@ -1,8 +1,10 @@
 local resource = GetCurrentResourceName()
 local enabled = GetResourceState("saltychat") ~= "started"
 local published = {}
-local radio_channel = 0
-local radio_senders = {}
+local radio_kinds = { "radio", "secondary_radio" }
+local radio_channels = { radio = 0, secondary_radio = 0 }
+local radio_senders = { radio = {}, secondary_radio = {} }
+local published_channels = {}
 local own_server_id
 
 local function publish(event, value)
@@ -34,42 +36,62 @@ end
 
 local function publish_radio()
     if not enabled then return end
-    if published.radio_channel ~= radio_channel then
-        published.radio_channel = radio_channel
-        local channel_name = radio_channel ~= 0 and tostring(radio_channel) or nil
-        TriggerEvent("SaltyChat_RadioChannelChanged", channel_name, true)
+    for _, kind in ipairs(radio_kinds) do
+        local channel = radio_channels[kind]
+        if published_channels[kind] ~= channel then
+            published_channels[kind] = channel
+            TriggerEvent("SaltyChat_RadioChannelChanged", channel ~= 0 and tostring(channel) or nil, kind == "radio")
+        end
     end
 
-    local receiving = next(radio_senders) ~= nil
-    local transmitting = radio_channel ~= 0 and VoiceClient.state.transmitting == true
-    if published.radio_receive == receiving and published.radio_transmit == transmitting then return end
+    local receive = VoiceClient.state and VoiceClient.state.radio_receive
+    local receiving = (not receive or receive.radio) and next(radio_senders.radio) ~= nil
+    local transmitting = radio_channels.radio ~= 0 and VoiceClient.state.transmitting == true
+    local secondary = (not receive or receive.secondary_radio) and next(radio_senders.secondary_radio) ~= nil
+    if published.radio_receive == receiving and published.radio_transmit == transmitting
+        and published.secondary_receive == secondary then return end
     published.radio_receive, published.radio_transmit = receiving, transmitting
-    TriggerEvent("SaltyChat_RadioTrafficStateChanged", receiving, transmitting, false, false)
+    published.secondary_receive = secondary
+    TriggerEvent("SaltyChat_RadioTrafficStateChanged", receiving, transmitting, secondary, false)
 end
 
--- The existing pma roster and traffic events reach both FiveM editions.
-RegisterNetEvent("pma-voice:syncRadioData", function(members)
-    if source ~= 65535 or radio_channel == 0 then return end
+local function sync_senders(kind, members)
     local senders = {}
     for player_src, active in pairs(members) do
         local id = tonumber(player_src)
         if id and id ~= own_server_id and active then senders[id] = true end
     end
-    radio_senders = senders
-    publish_radio()
-end)
-
-local function update_sender(player_src, active)
-    if source ~= 65535 or radio_channel == 0 then return end
-    local id = tonumber(player_src)
-    if not id or id == own_server_id then return end
-    radio_senders[id] = active and true or nil
+    radio_senders[kind] = senders
     publish_radio()
 end
 
-RegisterNetEvent("pma-voice:setTalkingOnRadio", update_sender)
+RegisterNetEvent("pma-voice:syncRadioData", function(members)
+    if source ~= 65535 or radio_channels.radio == 0 then return end
+    sync_senders("radio", members)
+end)
+
+local function update_sender(kind, player_src, active)
+    if source ~= 65535 or radio_channels[kind] == 0 then return end
+    local id = tonumber(player_src)
+    if not id or id == own_server_id then return end
+    radio_senders[kind][id] = active and true or nil
+    publish_radio()
+end
+
+RegisterNetEvent("pma-voice:setTalkingOnRadio", function(player_src, active)
+    update_sender("radio", player_src, active)
+end)
 RegisterNetEvent("pma-voice:removePlayerFromRadio", function(player_src)
-    update_sender(player_src, false)
+    update_sender("radio", player_src, false)
+end)
+RegisterNetEvent("sky_voice:roster", function(kind, room, members)
+    if source ~= 65535 or kind ~= "secondary_radio" or room ~= radio_channels.secondary_radio then return end
+    sync_senders(kind, members)
+end)
+RegisterNetEvent("sky_voice:member", function(kind, room, player_src, active)
+    if kind == "radio" and room == radio_channels.secondary_radio then
+        update_sender("secondary_radio", player_src, active)
+    end
 end)
 
 local function publish_voice(reading)
@@ -88,11 +110,13 @@ end
 local function update_state()
     local state = VoiceClient.state
     local available = state and not state.error
-    local channel = available and state.radio or 0
-    if channel ~= radio_channel then
-        radio_channel = channel
-        radio_senders = {}
-        own_server_id = channel ~= 0 and GetPlayerServerId(PlayerId()) or nil
+    for _, kind in ipairs(radio_kinds) do
+        local channel = available and state[kind] or 0
+        if channel ~= radio_channels[kind] then
+            radio_channels[kind] = channel
+            radio_senders[kind] = {}
+            if channel ~= 0 then own_server_id = GetPlayerServerId(PlayerId()) end
+        end
     end
     publish_radio()
     if available and enabled then
@@ -119,10 +143,13 @@ AddEventHandler("onClientResourceStop", function(name)
     if name == "saltychat" and not enabled then
         enabled = true
         published = {}
+        published_channels = {}
         VoiceClient.RefreshProximity()
         update_state()
     elseif name == resource and enabled then
-        radio_channel, radio_senders = 0, {}
+        for _, kind in ipairs(radio_kinds) do
+            radio_channels[kind], radio_senders[kind] = 0, {}
+        end
         publish_radio()
         publish("SaltyChat_TalkStateChanged", false)
         publish("SaltyChat_PluginStateChanged", 0)

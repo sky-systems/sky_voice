@@ -2,6 +2,27 @@ VoiceLocales["en"] = {
     language = "en",
     settings_title = "Voice Settings",
     management_title = "Voice Management",
+    chat_suggestions = {
+        Settings = { help = "Open or close Voice Settings." },
+        Admin = { help = "Open Voice Management for the server." },
+        Cycle = { help = "Switch to the next speaking range." },
+        Volume = {
+            help = "Set the radio and phone call volume.",
+            params = { { name = "Volume", help = "0 to 100 percent." } }
+        },
+        Intent = {
+            help = "Set the microphone audio intent.",
+            params = { { name = "Mode", help = "Use speech or music." } }
+        },
+        Mute = {
+            help = "Mute or unmute a player.",
+            params = {
+                { name = "Server ID", help = "Server ID of the player." },
+                { name = "Seconds", help = "Optional. Defaults to 900. Use 0 for an indefinite mute." },
+                { name = "Reason", help = "Optional reason for the mute." }
+            }
+        }
+    },
     personal = "Personal",
     administration = "Administration",
     mode = "Speaking range",
@@ -22,6 +43,7 @@ VoiceLocales["en"] = {
     hud_radio = "Radio",
     hud_secondary_radio = "Secondary radio",
     hud_radio_connected = "connected",
+    hud_call = "Call active",
     hud_voice = {
         muted = "Muted",
         voice_off = "Voice chat off",
@@ -47,7 +69,16 @@ VoiceLocales["en"] = {
     },
     cycle = "Voice · Cycle speaking range",
     push_to_talk = "Voice · Radio push-to-talk",
+    radio_volume = "Radio volume",
     call_volume = "Call volume",
+    radio_receive = "Radio reception",
+    primary_radio = "Primary radio",
+    secondary_radio = "Secondary radio",
+    radio_output = "Primary radio output",
+    secondary_radio_output = "Secondary radio output",
+    output_left = "Left",
+    output_center = "Center",
+    output_right = "Right",
     close = "Close",
     game_settings = "FiveM voice settings",
     voice_enabled = "Voice chat",
@@ -94,6 +125,7 @@ VoiceLocales["en"] = {
         mumble_enabled = "Disable Enhanced Mumble compatibility to use Sky Voice.",
         artifact_unsupported = "This server build does not provide the Enhanced voice natives.",
         radio_denied = "You do not have access to that channel.",
+        radio_output_unavailable = "The radio output could not be changed.",
         invalid_setting = "Enter a valid value.",
         capacity = "The voice server could not allocate a channel.",
         slow_down = "Please wait a moment.",
