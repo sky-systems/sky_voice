@@ -113,7 +113,7 @@ Register these events on the client with `RegisterNetEvent`.
 | `pma-voice:clSetPlayerCall` | `callId` | The player's call channel is published. `0` clears it. |
 | `pma-voice:radioChangeRejected` | — | A client's radio channel request is rejected. |
 | `pma-voice:syncRadioData` | `members, ownRadioName` | The radio roster is published. `members` maps server IDs to transmitting booleans. `ownRadioName` is a string or `false`. |
-| `pma-voice:syncCallData` | `members` | The call roster is published. `members` maps server IDs to `true`. |
+| `pma-voice:syncCallData` | `members` | The call roster maps each participant's server ID to `true` when their call microphone is enabled or `false` when muted. Both values indicate membership. |
 | `pma-voice:addPlayerToRadio` | `serverId, name` | A player joins the recipient's radio channel. |
 | `pma-voice:removePlayerFromRadio` | `serverId` | A player leaves the radio channel. The departing player receives their own removal too. |
 | `pma-voice:addPlayerToCall` | `serverId` | A player joins the recipient's call. |
