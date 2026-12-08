@@ -10,7 +10,8 @@ local preferred_radio_receive = {
 }
 local next_request = GetGameTimer()
 local pending
-local last_sync
+local syncing = false
+local sync_delays = { 0, 1000, 2000, 4000, 8000 }
 local proximity_state
 
 local pma_mode_names = { whisper = "Whisper", normal = "Normal", shout = "Shouting" }
@@ -108,11 +109,23 @@ local function resolve(request_id, failure)
     if respond then respond({ ok = failure == nil, error = failure }) end
 end
 
+local function needs_sync()
+    local state = VoiceClient.state
+    return not state or state.error == "not_ready"
+end
+
 function VoiceClient.Sync()
-    local now = GetGameTimer()
-    if last_sync and now - last_sync < 500 then return end
-    last_sync = now
-    TriggerServerEvent("sky_voice:ready", preferred_mode, preferred_radio_receive)
+    if syncing or not needs_sync() then return end
+    syncing = true
+    CreateThread(function()
+        while not NetworkIsPlayerActive(PlayerId()) do Wait(250) end
+        for _, delay in ipairs(sync_delays) do
+            if delay > 0 then Wait(delay) end
+            if not needs_sync() then break end
+            TriggerServerEvent("sky_voice:ready", preferred_mode, preferred_radio_receive)
+        end
+        syncing = false
+    end)
 end
 
 RegisterNetEvent("sky_voice:state", function(state, request_id, failure)
@@ -209,10 +222,7 @@ end)
 
 AddEventHandler("onClientResourceStart", function(name)
     if name ~= resource then return end
-    CreateThread(function()
-        while not NetworkIsPlayerActive(PlayerId()) do Wait(250) end
-        VoiceClient.Sync()
-    end)
+    VoiceClient.Sync()
 end)
 
 AddEventHandler("onClientResourceStop", function(name)

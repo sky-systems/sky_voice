@@ -93,7 +93,7 @@ end
 local function open_settings(open_admin)
     if not VoiceClient.settings_open then
         VoiceClient.ReleaseRadio()
-        if not VoiceClient.state then VoiceClient.Sync() end
+        VoiceClient.Sync()
         VoiceClient.settings_open = true
         refresh_radio_output()
         game_voice = VoiceClient.ReadGameVoiceSettings()

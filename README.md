@@ -340,6 +340,7 @@ On Legacy, local pma distance overrides and mode lists take precedence in the cl
 | `mumble_enabled` | Enhanced is using Mumble compatibility. |
 | `artifact_unsupported` | The server artifact lacks the required Enhanced voice natives. |
 | `capacity` | Enhanced could not allocate a proximity channel for the player. |
+| `not_ready` | The voice session is still connecting. The client retries automatically. Reopen Voice Settings to retry if the notice persists. |
 
 ## Events
 
