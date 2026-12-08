@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository-policy:
+    name: Repository policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check Lua 5.4 and 5.5 syntax
+        run: |
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/voice-lua" "lupa==2.8"
+          PYTHONPATH="$RUNNER_TEMP/voice-lua" python3 -B - <<'PY'
+          from pathlib import Path
+          from subprocess import check_output
+          from lupa.lua54 import LuaRuntime as LegacyLua
+          from lupa.lua55 import LuaRuntime as EnhancedLua
+
+          files = check_output(["git", "ls-files", "-z", "--", "*.lua"]).decode().split("\0")
+          for runtime in (LegacyLua, EnhancedLua):
+              lua = runtime(unpack_returned_tuples=True)
+              compile_source = lua.eval("function(code, name) local fn, err = load(code, name, 't'); return fn ~= nil, err end")
+              for name in filter(None, files):
+                  ok, error = compile_source(Path(name).read_text(encoding="utf-8-sig"), "@" + name)
+                  if not ok:
+                      raise SystemExit(error)
+          PY
+
+      - name: Verify the installable package
+        run: |
+          version=$(sed -nE 's/^version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' fxmanifest.lua)
+          python3 -B .github/scripts/package_release.py "$version" "$RUNNER_TEMP/sky-voice-ci"
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Validate the static NUI
+        run: |
+          node --check ui/settings.js
+          python3 -B - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          class AssetReferences(HTMLParser):
+              def handle_starttag(self, tag, attributes):
+                  fields = dict(attributes)
+                  if tag == "script" and "src" in fields:
+                      scripts.add(fields["src"])
+                  if tag == "link" and fields.get("rel") == "stylesheet":
+                      styles.add(fields["href"])
+
+          scripts, styles = set(), set()
+          AssetReferences().feed(Path("ui/index.html").read_text(encoding="utf-8"))
+          assert "settings.js" in scripts and "settings.css" in styles
+          for name in scripts | styles:
+              if not (Path("ui") / name).is_file():
+                  raise SystemExit(f"Missing NUI asset: {name}")
+          PY
