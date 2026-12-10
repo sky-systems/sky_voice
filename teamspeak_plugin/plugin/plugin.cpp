@@ -3,6 +3,7 @@
 #include "transport.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "plugin_definitions.h"
@@ -38,6 +40,8 @@ std::jthread discovery;
 std::atomic<unsigned> revision{0};
 std::atomic<uint64> managedHandler{0};
 std::atomic<unsigned> channelRevision{0};
+// A channel move invalidates TeamSpeak pass-through until the worker verifies the new channel.
+std::atomic<int64_t> supportAudioRevision{-1};
 std::atomic<int64_t> validUntil{0};
 std::atomic<bool> listenerReady{false};
 std::atomic<size_t> routedListeners{0};
@@ -59,6 +63,7 @@ struct Link {
     uint64 channel = 0;
     std::string channelPassword;
     std::string marker;
+    std::unordered_set<uint64> excludedChannels;
 };
 std::optional<Link> queued;
 
@@ -69,6 +74,14 @@ struct Diagnostics {
     std::string lastNotice;
 };
 Diagnostics diagnostics;
+std::string registeredPluginId;
+
+struct ChannelMove {
+    uint64 handler = 0;
+    std::string returnCode;
+    bool failed = false;
+};
+ChannelMove channelMove;
 
 struct Mix {
     float gain;
@@ -165,6 +178,49 @@ void closeAudio() {
     std::atomic_store(&playback, std::shared_ptr<const Mixes>{});
 }
 
+bool supportAudio() {
+    return supportAudioRevision.load() == channelRevision.load();
+}
+
+void report(const Link& link, const char* status, const char* message) {
+    link.transport->setStatus(status);
+    print(message);
+}
+
+void clearChannelMove() {
+    std::lock_guard lock(control);
+    channelMove = {};
+}
+
+bool channelMoveFailed() {
+    std::lock_guard lock(control);
+    return channelMove.failed;
+}
+
+unsigned int requestGameplayMove(const Link& link, anyID client) {
+    std::string pluginId;
+    {
+        std::lock_guard lock(control);
+        pluginId = registeredPluginId;
+    }
+    std::array<char, 128> returnCode{};
+    if (!pluginId.empty()) ts3.createReturnCode(pluginId.c_str(), returnCode.data(), returnCode.size());
+    {
+        std::lock_guard lock(control);
+        channelMove = { link.handler, returnCode.data() };
+    }
+    return ts3.requestClientMove(link.handler, client, link.channel, link.channelPassword.c_str(),
+                                 returnCode.front() ? returnCode.data() : nullptr);
+}
+
+int recordChannelMoveError(uint64 handler, unsigned int error, const char* returnCode) {
+    if (!returnCode || !*returnCode) return 0;
+    std::lock_guard lock(control);
+    if (handler != channelMove.handler || channelMove.returnCode != returnCode) return 0;
+    if (error != ERROR_ok) channelMove.failed = true;
+    return 1;
+}
+
 bool interrupted(std::stop_token stop, const Link& link) {
     return stop.stop_requested() || revision.load() != link.revision || !link.transport->connected();
 }
@@ -178,6 +234,8 @@ public:
     }
 
     ~Audio() {
+        const bool keepConnection = supportAudio();
+        clearChannelMove();
         reset();
         restoreNickname();
         peerSessions.end(ts3);
@@ -185,7 +243,8 @@ public:
         if (!ownsConnection_ && identity && channel_ && identity->channel == channel_ && previousChannel_ != channel_) {
             ts3.requestClientMove(handler_, identity->id, previousChannel_, "", nullptr);
         }
-        if (ownsConnection_) ts3.stopConnection(handler_, "");
+        if (ownsConnection_ && !keepConnection) ts3.stopConnection(handler_, "");
+        supportAudioRevision = -1;
         managedHandler = 0;
     }
 
@@ -315,7 +374,7 @@ void waitForLink(const Link& link, std::stop_token stop, std::chrono::millisecon
 void runLink(Link link, std::stop_token stop) {
     link.handler = findConnectedServer(link.serverUid);
     if (!link.handler && link.server.empty()) {
-        print("Waiting for the configured TeamSpeak server.");
+        report(link, "server_unavailable", "Waiting for the configured TeamSpeak server.");
         while (!link.handler && !interrupted(stop, link)) {
             waitForLink(link, stop, 500ms);
             link.handler = findConnectedServer(link.serverUid);
@@ -328,7 +387,7 @@ void runLink(Link link, std::stop_token stop) {
         const auto result = ts3.guiConnect(PLUGIN_CONNECT_TAB_NEW_IF_CURRENT_CONNECTED, "Sky Voice",
             link.server.c_str(), "", link.nickname.c_str(), "", "", "", "", "", "", "", "", "", &link.handler);
         if (result != ERROR_ok || !link.handler) {
-            print("Could not open the TeamSpeak server configured by FiveM.");
+            report(link, "server_unavailable", "Could not open the TeamSpeak server configured by FiveM.");
             return;
         }
     }
@@ -341,7 +400,7 @@ void runLink(Link link, std::stop_token stop) {
     }
     if (interrupted(stop, link) || !initial || initial->server != link.serverUid) {
         if (ownsConnection) ts3.stopConnection(link.handler, "");
-        if (!interrupted(stop, link)) print("Could not verify the configured TeamSpeak server UID.");
+        if (!interrupted(stop, link)) report(link, "server_unavailable", "Could not verify the configured TeamSpeak server UID.");
         return;
     }
 
@@ -351,21 +410,30 @@ void runLink(Link link, std::stop_token stop) {
     int frameRevision = -1;
     auto lastInChannel = nowMs();
     int64_t nextMove = 0;
+    bool paused = false;
     while (!interrupted(stop, link)) {
+        const auto enteredChannel = channelRevision.load();
         const auto identity = identify(link.handler);
-        if (identity && identity->server != link.serverUid) break;
+        if (channelRevision.load() != enteredChannel) continue;
+        if (identity && identity->server != link.serverUid) {
+            report(link, "server_unavailable", "The current TeamSpeak server does not match the configured UID.");
+            break;
+        }
         try {
             if (identity && identity->channel == link.channel) {
+                supportAudioRevision = -1;
+                paused = false;
                 lastInChannel = nowMs();
                 nextMove = 0;
-                const auto enteredChannel = channelRevision.load();
                 if (pairedId != identity->id || pairedChannelRevision != enteredChannel) {
+                    clearChannelMove();
                     audio.reset();
                     auto registration = identity->fields();
                     registration["action"] = "link";
                     const auto reply = link.transport->post(std::move(registration));
                     if (interrupted(stop, link)) break;
                     if (reply.value("status", 0) != 200) {
+                        link.transport->setStatus("session_failed");
                         print("Voice connection failed (" + reply.value("error", std::string("connection_error")) + ").");
                         break;
                     }
@@ -374,11 +442,11 @@ void runLink(Link link, std::stop_token stop) {
                     frameRevision = -1;
                     if (channelRevision.load() != enteredChannel) continue;
                     if (!peerSessions.begin(ts3, link.handler, identity->id, link.channel, link.marker)) {
-                        print("Could not start the TeamSpeak plugin session.");
+                        report(link, "session_failed", "Could not start the TeamSpeak plugin session.");
                         break;
                     }
                     audio.applyNickname(link.channelNickname);
-                    print("Linked to FiveM voice.");
+                    report(link, "connecting", "Linked to FiveM voice.");
                 }
 
                 auto poll = Json{
@@ -389,7 +457,7 @@ void runLink(Link link, std::stop_token stop) {
                 auto response = link.transport->post(std::move(poll));
                 if (interrupted(stop, link)) break;
                 if (response.value("status", 0) != 200) {
-                    print("Voice session expired. Reconnecting.");
+                    report(link, "session_failed", "Voice session expired. Reconnecting.");
                     break;
                 }
                 const auto current = identify(link.handler);
@@ -413,22 +481,43 @@ void runLink(Link link, std::stop_token stop) {
                 if (interrupted(stop, link)) break;
             }
             const auto now = nowMs();
-            if (now - lastInChannel > 12'000) {
-                print("Could not join the gameplay channel. Check its ID, password and join permissions.");
+            if (identity && link.excludedChannels.contains(identity->channel)) {
+                if (!paused) {
+                    clearChannelMove();
+                    report(link, "paused", "In-game voice is paused in this TeamSpeak channel.");
+                    paused = true;
+                }
+                supportAudioRevision = enteredChannel;
+                lastInChannel = now;
+                nextMove = 0;
+                waitForLink(link, stop, 200ms);
+                continue;
+            }
+            supportAudioRevision = -1;
+            if (paused) {
+                paused = false;
+                link.transport->setStatus("connecting");
+            }
+            if (nextMove && channelMoveFailed()) {
+                report(link, "channel_unavailable", "TeamSpeak rejected the gameplay channel move. Check the channel ID, password and join permissions.");
                 break;
             }
-            if (identity && now >= nextMove) {
+            if (now - lastInChannel > 12'000) {
+                if (identity) report(link, "channel_unavailable", "Could not join the gameplay channel. Check its ID, password and join permissions.");
+                else report(link, "server_unavailable", "The TeamSpeak server disconnected.");
+                break;
+            }
+            if (identity && now >= nextMove && channelRevision.load() == enteredChannel) {
                 nextMove = now + 4'000;
-                const auto result = ts3.requestClientMove(link.handler, identity->id, link.channel,
-                                                           link.channelPassword.c_str(), nullptr);
+                const auto result = requestGameplayMove(link, identity->id);
                 if (result != ERROR_ok) {
-                    print("TeamSpeak could not request the gameplay channel.");
+                    report(link, "channel_unavailable", "TeamSpeak could not request the gameplay channel.");
                     break;
                 }
             }
         } catch (const std::exception& error) {
             closeAudio();
-            print(error.what());
+            report(link, "session_failed", error.what());
             break;
         }
         waitForLink(link, stop, 200ms);
@@ -448,7 +537,7 @@ void run(std::stop_token stop) {
         try {
             runLink(link, stop);
         } catch (const std::exception& error) {
-            print(error.what());
+            report(link, "session_failed", error.what());
         }
         link.transport->close();
     }
@@ -475,6 +564,15 @@ bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>&
     link.marker = message.at("marker").get<std::string>();
     if (link.server.size() > 253 || link.serverUid.empty() || link.serverUid.size() > 64 || !link.channel
         || !sky::PeerSessions::validMarker(link.marker) || link.nickname.empty() || link.nickname.size() > 120) return false;
+    if (const auto channels = message.find("excludedChannels"); channels != message.end()) {
+        if (!channels->is_array()) return false;
+        for (const auto& value : *channels) {
+            if (!value.is_number_unsigned()) return false;
+            const auto channel = value.get<uint64>();
+            if (!channel || channel == link.channel) return false;
+            link.excludedChannels.insert(channel);
+        }
+    }
 
     std::lock_guard lock(control);
     link.revision = ++revision;
@@ -488,12 +586,29 @@ bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>&
 }
 
 void serveBridge(SOCKET socket, sky::bridge::Clock::time_point deadline, std::stop_token stop) {
-    auto bootstrap = sky::bridge::readMessage(socket, deadline, stop, 2048);
-    if (!bootstrap) return;
+    auto packet = sky::bridge::readMessage(socket, deadline, stop, 2048);
+    if (!packet) return;
+    auto bootstrap = Json::parse(*packet, nullptr, false);
+    const bool reportsStatus = bootstrap.is_object() && bootstrap.contains("hello") && bootstrap["hello"] == true;
+    if (reportsStatus) {
+        if (!sky::bridge::writeFrame(socket, 1, Json{{"protocol", sky::protocolVersion}}.dump())) return;
+        packet = sky::bridge::readMessage(socket, deadline, stop);
+        if (!packet) return;
+        bootstrap = Json::parse(*packet, nullptr, false);
+    }
     auto transport = std::make_shared<sky::Transport>();
-    if (!acceptBootstrap(Json::parse(*bootstrap, nullptr, false), transport)) return;
+    if (!acceptBootstrap(bootstrap, transport)) {
+        if (reportsStatus) sky::bridge::writeFrame(socket, 1, Json{{"diagnostic", "server_setup"}}.dump());
+        return;
+    }
 
-    while (!stop.stop_requested() && transport->connected()) {
+    std::string_view sentStatus;
+    while (!stop.stop_requested()) {
+        if (const auto* status = transport->status(); reportsStatus && status && status != sentStatus) {
+            if (!sky::bridge::writeFrame(socket, 1, Json{{"diagnostic", status}}.dump())) break;
+            sentStatus = status;
+        }
+        if (!transport->connected()) break;
         auto request = transport->takeRequest();
         if (!request.empty() && !sky::bridge::writeFrame(socket, 1, request)) break;
         if (!sky::bridge::readable(socket, 25)) continue;
@@ -552,7 +667,9 @@ void printStatus(uint64 selectedHandler) {
     } else {
         report += "\nTeamSpeak disconnected";
     }
-    if (identity && fresh(handler)) {
+    if (identity && supportAudio() && activeHandler == handler) {
+        report += "\nVoice routing paused in the current TeamSpeak channel";
+    } else if (identity && fresh(handler)) {
         report += "\nVoice routing ready, " + std::to_string(routedListeners.load()) + " authorized listeners";
     } else {
         report += "\nVoice routing waiting";
@@ -642,7 +759,21 @@ SKY_EXPORT void ts3plugin_shutdown() {
 }
 
 SKY_EXPORT void ts3plugin_registerPluginID(const char* id) {
+    {
+        std::lock_guard lock(control);
+        registeredPluginId = id ? id : "";
+    }
     peerSessions.registerPlugin(id);
+}
+
+SKY_EXPORT int ts3plugin_onServerErrorEvent(uint64 handler, const char*, unsigned int error,
+                                            const char* returnCode, const char*) {
+    return recordChannelMoveError(handler, error, returnCode);
+}
+
+SKY_EXPORT int ts3plugin_onServerPermissionErrorEvent(uint64 handler, const char*, unsigned int error,
+                                                      const char* returnCode, unsigned int) {
+    return recordChannelMoveError(handler, error, returnCode);
 }
 
 SKY_EXPORT void ts3plugin_onPluginCommandEvent(uint64 handler, const char*, const char* message, anyID client,
@@ -677,6 +808,11 @@ SKY_EXPORT void ts3plugin_onClientMoveMovedEvent(uint64 handler, anyID client, u
     ts3plugin_onClientMoveEvent(handler, client, oldChannel, newChannel, visibility, message);
 }
 
+SKY_EXPORT void ts3plugin_onClientKickFromChannelEvent(uint64 handler, anyID client, uint64 oldChannel, uint64 newChannel,
+                                                       int visibility, anyID, const char*, const char*, const char* message) {
+    ts3plugin_onClientMoveEvent(handler, client, oldChannel, newChannel, visibility, message);
+}
+
 SKY_EXPORT void ts3plugin_onTalkStatusChangeEvent(uint64 handler, int status, int, anyID client) {
     if (handler != managedHandler.load()) return;
     anyID own = 0;
@@ -685,7 +821,7 @@ SKY_EXPORT void ts3plugin_onTalkStatusChangeEvent(uint64 handler, int status, in
 
 SKY_EXPORT void ts3plugin_onEditCapturedVoiceDataEvent(uint64 handler, short* samples, int count,
                                                        int channels, int* edited) {
-    if (handler != managedHandler.load()) return;
+    if (handler != managedHandler.load() || supportAudio()) return;
     const auto route = captureRoute.load();
     if (!fresh(handler) || route == CaptureRoute::blocked || (route == CaptureRoute::radio) != radioHeld.load()) {
         std::fill_n(samples, static_cast<size_t>(count) * channels, short(0));
@@ -696,7 +832,7 @@ SKY_EXPORT void ts3plugin_onEditCapturedVoiceDataEvent(uint64 handler, short* sa
 SKY_EXPORT void ts3plugin_onEditPostProcessVoiceDataEvent(uint64 handler, anyID client, short* samples,
                                                          int count, int channels, const unsigned int* speakers,
                                                          unsigned int*) {
-    if (handler != managedHandler.load()) return;
+    if (handler != managedHandler.load() || supportAudio()) return;
     auto mixes = std::atomic_load(&playback);
     if (!fresh(handler) || !mixes || !mixes->contains(client)) {
         std::fill_n(samples, static_cast<size_t>(count) * channels, short(0));

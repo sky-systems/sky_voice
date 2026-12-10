@@ -74,6 +74,7 @@ local function send_settings(open_admin)
     shown_state = VoiceClient.state
     shown_mode_index = VoiceClient.local_mode_index
     local admin = VoiceClient.admin
+    local detail = shown_state and shown_state.error_detail
     SendNUIMessage({
         action = "sky_voice:settings",
         open = VoiceClient.settings_open == true,
@@ -82,6 +83,7 @@ local function send_settings(open_admin)
             backend = shown_state.backend,
             mode = shown_state.mode,
             error = shown_state.error,
+            error_text = detail and (VoiceText.errors[detail] or VoiceLocales.en.errors[detail]),
             radio_receive = shown_state.radio_receive,
             teamspeak_connected = shown_state.teamspeak_connected
         },
@@ -103,6 +105,7 @@ local function send_settings(open_admin)
         },
         teamspeak = teamspeak_playback() and {
             disconnected = VoiceText.teamSpeakDisconnected or VoiceLocales.en.teamSpeakDisconnected,
+            status = VoiceText.teamspeak_status or VoiceLocales.en.teamspeak_status,
             secondary_volume = VoiceText.teamSpeakSecondaryVolume or VoiceLocales.en.teamSpeakSecondaryVolume
         } or nil,
         game_voice = not teamspeak_playback() and game_voice or nil
@@ -244,6 +247,7 @@ AddEventHandler("sky_voice:stateChanged", function()
     local receive = state and state.radio_receive or empty_receive
     local previous = shown_state and shown_state.radio_receive or empty_receive
     if output_changed or not shown_state or not state or state.backend ~= shown_state.backend or state.error ~= shown_state.error
+        or state.error_detail ~= shown_state.error_detail
         or state.mode ~= shown_state.mode or VoiceClient.local_mode_index ~= shown_mode_index
         or state.teamspeak_connected ~= shown_state.teamspeak_connected
         or receive.radio ~= previous.radio or receive.secondary_radio ~= previous.secondary_radio then

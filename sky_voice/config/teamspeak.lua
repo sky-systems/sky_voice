@@ -7,6 +7,10 @@ Config.TeamSpeak = {
     -- sky_voice_ts3_channel_password in server.cfg before starting the resource.
     ChannelId = 0,
 
+    -- Skip automatic moves in these TeamSpeak channels and pause in-game voice there.
+    -- List each support, AFK or waiting room by its numeric TeamSpeak channel ID.
+    ExcludedChannels = {},
+
     -- Optional. Let the plugin open this address when a matching TeamSpeak tab is missing.
     -- Use the address players enter in TeamSpeak, for example "ts.example.com:9988".
     ServerAddress = "",

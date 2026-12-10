@@ -31,6 +31,7 @@ The server selects proximity, radio and phone recipients using player positions,
 2. Install `sky_voice` on a FiveM server with OneSync and server-side Node.js 22. In `sky_voice/config/config.lua`, set `Config.Provider = "teamspeak"`. Stop other voice resources in that server profile.
 3. In [`sky_voice/config/teamspeak.lua`](../sky_voice/config/teamspeak.lua), set `ServerUid` and `ChannelId` to the values from step 1. Set `ServerAddress` to the address players enter in TeamSpeak, for example `"ts.example.com:9988"`, if the plugin should open the server automatically. Leave it empty to use a TeamSpeak tab the player opens themselves.
 4. If the **channel** has a password, set `sky_voice_ts3_channel_password` in `server.cfg` before `ensure sky_voice`. The resource sends it to the player's plugin to enter the channel. The TeamSpeak server handles the channel permissions and password check.
+5. To pause in-game voice in support or AFK rooms, list their numeric IDs in `Config.TeamSpeak.ExcludedChannels`. For example, `ExcludedChannels = { 12, 14 }` excludes rooms 12 and 14 from automatic moves. List each room you want to exclude, including any of its subchannels. Leave the gameplay channel ID out of the list.
 
 ```cfg
 # Optional gameplay channel password
@@ -51,7 +52,9 @@ FiveM calculates which players can hear each other. Before whispering, each plug
 
 1. Install `sky_voice.ts3_plugin` and open TeamSpeak 3 for Windows (3.6.0 or later). Enable the Sky Voice addon if needed. Update the plugin and the FiveM resource together.
 2. Join the FiveM server. The plugin joins the gameplay channel on the matching TeamSpeak tab automatically. If your server did not set `ServerAddress` or the **TeamSpeak server itself** requires a login password, connect to it in TeamSpeak first.
-3. Open `/voice_settings` to change the speaking range, playback and HUD. The HUD shows the TeamSpeak connection status.
+3. Open `/voice_settings` to change the speaking range, playback and HUD. If voice is unavailable, the status in Voice Settings shows whether the plugin is unreachable, needs an update, or cannot join the TeamSpeak server or gameplay channel.
+
+When you enter an excluded channel, Sky Voice releases in-game routing and restores your usual TeamSpeak audio and nickname. Automatic moves resume once you leave that channel. TeamSpeak's own channel permissions still apply.
 
 ## Player names in TeamSpeak
 

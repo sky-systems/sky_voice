@@ -18,6 +18,8 @@ constexpr unsigned protocolVersion = 2;
 class Transport {
 public:
     bool connected() const { return connected_; }
+    const char* status() const { return status_; }
+    void setStatus(const char* status) { status_ = status; }
 
     void close() {
         std::lock_guard lock(mutex_);
@@ -57,6 +59,7 @@ private:
     std::mutex mutex_;
     std::condition_variable changed_;
     std::atomic<bool> connected_{true};
+    std::atomic<const char*> status_{nullptr};
     uint64_t id_ = 0;
     std::string request_;
     Json response_;

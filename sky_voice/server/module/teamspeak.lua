@@ -4,6 +4,19 @@ if not VoiceServer.teamspeak or VoiceServer.StartupError() then
 end
 
 local config = Config.TeamSpeak
+local excluded_channels = {}
+local configured_exclusions = config.ExcludedChannels or {}
+if type(configured_exclusions) ~= "table" then
+    print("[sky_voice] ExcludedChannels must be a list of TeamSpeak channel IDs.")
+    configured_exclusions = {}
+end
+for _, id in ipairs(configured_exclusions) do
+    if type(id) == "number" and math.tointeger(id) and id > 0 and id <= 9007199254740991 and id ~= config.ChannelId then
+        excluded_channels[#excluded_channels + 1] = id
+    else
+        print("[sky_voice] ExcludedChannels entries must be valid TeamSpeak channel IDs other than ChannelId.")
+    end
+end
 local bridge_ready = false
 local serial = 0
 -- Route by authenticated FiveM player ID. The receiving plugin verifies the TeamSpeak peer.
@@ -126,7 +139,8 @@ AddEventHandler("sky_voice:ts3:opened", function(src, lease, password, marker, g
     TriggerClientEvent("sky_voice:teamspeak:bootstrap", src, bridge.connection, {
         version = 2, server = config.ServerAddress, serverUid = config.ServerUid,
         channel = config.ChannelId, channelPassword = password, marker = marker, nickname = name,
-        channelNickname = channel_nickname
+        channelNickname = channel_nickname,
+        excludedChannels = #excluded_channels > 0 and excluded_channels or nil
     })
 end)
 

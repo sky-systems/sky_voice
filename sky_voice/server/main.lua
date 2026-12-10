@@ -5,7 +5,7 @@ local teamspeak = provider == "teamspeak"
 local enhanced = enhanced_game and not teamspeak
 local backend = teamspeak and "teamspeak" or (enhanced and "enhanced" or "legacy")
 local players = {}
-local startup_error
+local startup_error, startup_error_detail
 
 VoiceServer = { players = players, enhanced = enhanced, teamspeak = teamspeak, legacy = backend == "legacy" }
 
@@ -24,10 +24,13 @@ elseif original_pma_started then
 elseif teamspeak then
     local voice_enabled = GetConvar("sv_voiceChat", "false")
     local mumble_enabled = GetConvar("sv_mumble", "false")
-    if GetResourceState("saltychat") == "started" or GetResourceState("yaca-voice") == "started"
-        or (enhanced_game and (voice_enabled == "true" or voice_enabled == "1"
-            or mumble_enabled == "true" or mumble_enabled == "1")) then
-        startup_error = "voice_conflict"
+    if GetResourceState("saltychat") == "started" then
+        startup_error, startup_error_detail = "voice_conflict", "saltychat_active"
+    elseif GetResourceState("yaca-voice") == "started" then
+        startup_error, startup_error_detail = "voice_conflict", "yaca_active"
+    elseif enhanced_game and (voice_enabled == "true" or voice_enabled == "1"
+        or mumble_enabled == "true" or mumble_enabled == "1") then
+        startup_error, startup_error_detail = "voice_conflict", "teamspeak_native_conflict"
     end
 elseif enhanced then
     local voice_enabled = GetConvar("sv_voiceChat", "false")
@@ -42,7 +45,7 @@ elseif enhanced then
 end
 
 if startup_error then
-    print(("[sky_voice] Voice initialization blocked: %s. See the installation README."):format(startup_error))
+    print(("[sky_voice] Voice initialization blocked: %s. See the installation README."):format(startup_error_detail or startup_error))
 else
     if not teamspeak then
         local bitrate = math.tointeger(Config.VoiceBitrate)
@@ -117,7 +120,8 @@ local function snapshot(player)
         bucket = player and player.bucket,
         proximity_overridden = player and player.proximity_override ~= nil or false,
         distance = player and VoiceServer.ProximityDistance(player) or VoiceRanges.modes[mode].distance,
-        error = startup_error
+        error = startup_error,
+        error_detail = startup_error_detail
     }
 end
 

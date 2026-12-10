@@ -63,6 +63,7 @@ let pane = "personal";
 let modeButtons = [];
 let modeDraft = [];
 let clickAudio;
+let teamspeakStatus;
 
 async function post(route, payload = {}) {
     const response = await fetch("https://" + GetParentResourceName() + "/" + route, {
@@ -78,6 +79,23 @@ function showError(code) {
     error.textContent = code ? data.labels.errors[code] || data.labels.errors.invalid_setting : "";
     error.hidden = !code;
 }
+
+function renderVoiceStatus({ state, labels, teamspeak }) {
+    const blocked = !state || Boolean(state.error);
+    const waiting = teamspeak && (!state?.teamspeak_connected || teamspeakStatus === "paused");
+    controls.hidden = blocked;
+    status.hidden = !blocked && !waiting;
+    if (status.hidden) return;
+    let text = labels.connecting;
+    if (state?.error) text = state.error_text || labels.errors[state.error] || labels.errors.invalid_setting;
+    else if (waiting && teamspeakStatus !== "connecting") text = teamspeak.status?.[teamspeakStatus] || teamspeak.disconnected;
+    if (text !== status.textContent) status.textContent = text;
+}
+
+window.addEventListener("sky_voice:teamspeakStatus", ({ detail }) => {
+    teamspeakStatus = detail;
+    if (data?.open) renderVoiceStatus(data);
+});
 
 function setBusy(value) {
     busy = value;
@@ -246,13 +264,7 @@ function render(message) {
         modeDraft = message.admin.modes.map((mode) => ({ ...mode }));
         renderModeDraft(message.admin.default_mode);
     }
-    controls.hidden = !state || Boolean(state.error);
-    const waitingForTeamSpeak = message.teamspeak && !state?.teamspeak_connected;
-    status.hidden = !controls.hidden && !waitingForTeamSpeak;
-    status.textContent = state && state.error ? labels.errors[state.error] : labels.connecting;
-    if (waitingForTeamSpeak) {
-        status.textContent = message.teamspeak.disconnected;
-    }
+    renderVoiceStatus(message);
     renderHudSettings(message.hud);
     if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
 

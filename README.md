@@ -339,6 +339,7 @@ end)
 | `interactive_station` | ID of the active microphone controlled by the resource's built-in world interaction. |
 | `bucket` | Current OneSync routing bucket. |
 | `error` | An [initialization error](#initialization-errors) when the client cannot initialize voice. |
+| `error_detail` | Optional reason for `voice_conflict` in TeamSpeak mode. `saltychat_active`, `yaca_active` or `teamspeak_native_conflict`. |
 
 On Legacy, local pma distance overrides and mode lists take precedence in the client. Read `LocalPlayer.state.proximity` for the effective local range.
 
