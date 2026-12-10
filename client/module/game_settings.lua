@@ -45,18 +45,26 @@ function VoiceClient.ObserveVoice(name, listener)
             if not state or state.error then break end
 
             local now = GetGameTimer()
-            if now >= next_profile_read then
+            local teamspeak = state.backend == "teamspeak"
+            reading.teamspeak = teamspeak
+            local ts = teamspeak and VoiceClient.teamspeak_status
+            if teamspeak then
+                reading.voice_enabled = ts and ts.sound
+                reading.mic_enabled = ts and ts.mic
+                reading.volume = nil
+            elseif now >= next_profile_read then
                 reading.voice_enabled, reading.mic_enabled, reading.volume = VoiceClient.ReadGameVoiceProfile()
                 next_profile_read = now + 1000
             end
 
+            reading.ready = state.backend == "enhanced" or LegacyVoice.ready or state.teamspeak_connected == true
             local blocked = state.muted and "muted"
+                or teamspeak and not reading.ready and "teamspeak_disconnected"
                 or reading.voice_enabled == false and "voice_off"
                 or reading.mic_enabled == false and "mic_off"
-            reading.ready = state.backend == "enhanced" or LegacyVoice.ready
             reading.mic_muted = not not blocked
             local can_talk = reading.ready and not blocked
-            local talking = can_talk and NetworkIsPlayerTalking(player)
+            local talking = can_talk and (teamspeak and ts and ts.talking or not teamspeak and NetworkIsPlayerTalking(player))
             reading.talking = talking and talking ~= 0 or false
             reading.status = blocked or (not reading.ready and "unavailable") or (reading.talking and "speaking" or "idle")
 

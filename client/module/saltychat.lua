@@ -5,6 +5,7 @@ local radio_kinds = { "radio", "secondary_radio" }
 local radio_channels = { radio = 0, secondary_radio = 0 }
 local radio_senders = { radio = {}, secondary_radio = {} }
 local published_channels = {}
+local teamspeak_primary_receive, teamspeak_secondary_receive = false, false
 local own_server_id
 
 local function publish(event, value)
@@ -44,15 +45,22 @@ local function publish_radio()
         end
     end
 
-    local receive = VoiceClient.state and VoiceClient.state.radio_receive
+    local state = VoiceClient.state
+    local receive = state and state.radio_receive
     local receiving = (not receive or receive.radio) and next(radio_senders.radio) ~= nil
-    local transmitting = radio_channels.radio ~= 0 and VoiceClient.state.transmitting == true
+    local transmitting = radio_channels.radio ~= 0 and state.transmitting == true
     local secondary = (not receive or receive.secondary_radio) and next(radio_senders.secondary_radio) ~= nil
+    local secondary_transmitting = false
+    if state and state.backend == "teamspeak" then
+        receiving = state.teamspeak_connected == true and teamspeak_primary_receive
+        secondary = state.teamspeak_connected == true and teamspeak_secondary_receive
+        secondary_transmitting = state.secondary_transmitting == true
+    end
     if published.radio_receive == receiving and published.radio_transmit == transmitting
-        and published.secondary_receive == secondary then return end
+        and published.secondary_receive == secondary and published.secondary_transmit == secondary_transmitting then return end
     published.radio_receive, published.radio_transmit = receiving, transmitting
-    published.secondary_receive = secondary
-    TriggerEvent("SaltyChat_RadioTrafficStateChanged", receiving, transmitting, secondary, false)
+    published.secondary_receive, published.secondary_transmit = secondary, secondary_transmitting
+    TriggerEvent("SaltyChat_RadioTrafficStateChanged", receiving, transmitting, secondary, secondary_transmitting)
 end
 
 local function sync_senders(kind, members)
@@ -94,10 +102,16 @@ RegisterNetEvent("sky_voice:member", function(kind, room, player_src, active)
     end
 end)
 
+RegisterNetEvent("sky_voice:teamspeak:radioActivity", function(primary, secondary)
+    if source ~= 65535 then return end
+    teamspeak_primary_receive, teamspeak_secondary_receive = primary, secondary
+    publish_radio()
+end)
+
 local function publish_voice(reading)
     publish("SaltyChat_MicEnabledChanged", reading.mic_enabled)
     publish("SaltyChat_SoundEnabledChanged", reading.voice_enabled)
-    if reading.voice_enabled == false or reading.volume ~= nil then
+    if reading.voice_enabled == false or reading.volume ~= nil or (reading.teamspeak and reading.voice_enabled ~= nil) then
         publish("SaltyChat_SoundStateChanged", reading.voice_enabled == false or reading.volume == 0)
     end
     publish("SaltyChat_PluginStateChanged", reading.ready and 2 or 0)
@@ -127,6 +141,27 @@ local function update_state()
         publish("SaltyChat_TalkStateChanged", false)
     end
 end
+
+exports("GetPluginState", function()
+    return enabled and published.SaltyChat_PluginStateChanged or 0
+end)
+
+exports("GetVoiceRange", function()
+    return enabled and published.distance or 0.0
+end)
+
+exports("GetRadioChannel", function(primary)
+    local channel = radio_channels[primary == false and "secondary_radio" or "radio"]
+    if enabled and channel ~= 0 then return tostring(channel) end
+end)
+
+exports("GetRadioVolume", function()
+    return VoiceClient.volumes.radio / 100
+end)
+
+exports("GetMicClick", function()
+    return VoiceClient.mic_clicks
+end)
 
 AddEventHandler("sky_voice:stateChanged", update_state)
 

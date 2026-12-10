@@ -12,6 +12,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+
+#status:not([hidden]) + #controls:not([hidden]) { margin-top: 1vh; }
 html, body { background: transparent; }
 body { margin: 0; overflow: hidden; }
 button, input, select { font: inherit; }

@@ -1,5 +1,19 @@
 Config = {}
 
+Config.Provider = "native" -- "native" (Enhanced or Legacy) or "teamspeak" (TS3 plugin).
+
+Config.TeamSpeak = {
+    Endpoint = "", -- Public HTTPS origin for the Sky Voice gateway.
+    ServerAddress = "", -- TeamSpeak server address as entered in TS3, for example ts.example.com.
+    ChannelId = 0, -- Dedicated TS3 gameplay channel.
+    TalkKey = "N",
+    SecondaryRadioKey = "CAPITAL",
+    VoiceActivation = false, -- Default speaking mode in TeamSpeak.
+    AllowPlayerVoiceActivation = true,
+    UpdateMs = 120,
+    SpeakerDistance = 8.0
+}
+
 Config.Commands = {
     Settings = "voice_settings",
     Admin = "voice_admin",
@@ -8,7 +22,9 @@ Config.Commands = {
     Volume = "voice_volume",
     Intent = "voice_intent",
     Mute = "voice_mute",
-    Microphone = "voice_microphone"
+    Microphone = "voice_microphone",
+    TeamSpeakTalk = "voice_talk",
+    TeamSpeakSecondaryRadio = "voice_radio_secondary"
 }
 
 Config.RangeHud = {
@@ -25,7 +41,7 @@ Config.MuteHud = {
 -- Set to false to manage voice_inBitrate in server.cfg.
 Config.VoiceBitrate = 64000
 
--- Enhanced only. Non-spatial channels reach members at any distance.
+-- Enhanced and TeamSpeak. Non-spatial channels reach members at any distance.
 -- Spatial channels use 3D audio. The player's speaking range also limits reception.
 Config.EnhancedChannels = {
     Radio = { Mode = "non-spatial", MaxDistance = 25.0 },

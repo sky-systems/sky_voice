@@ -1,5 +1,6 @@
 local held = false
 local active_channel
+local active_slot
 local worker = false
 local radio_active = false
 local active_animation
@@ -27,9 +28,11 @@ end
 
 function VoiceClient.ReleaseRadio()
     if not held then return end
+    local slot = active_slot
     held = false
     active_channel = nil
-    TriggerServerEvent("sky_voice:ptt", false)
+    active_slot = nil
+    TriggerServerEvent("sky_voice:ptt", false, slot)
     report_activity(false)
 end
 
@@ -38,21 +41,40 @@ local function disabled()
     return not VoiceClient.radio_enabled or state.isDead or (state.disableRadio or 0) ~= 0 or IsPlayerDead(PlayerId())
 end
 
-local function start_radio()
+local function start_radio(slot)
     local state = VoiceClient.state
-    if held or VoiceClient.settings_open or not state or state.error or state.muted or state.radio == 0
+    if held or VoiceClient.settings_open or not state or state.error or state.muted or state[slot] == 0
         or disabled() then return end
-    if state.backend == "legacy" and not LegacyVoice.ready then return end
+    if (state.backend == "legacy" and not LegacyVoice.ready)
+        or (state.backend == "teamspeak" and not state.teamspeak_connected) then return end
 
     held = true
-    active_channel = state.radio
-    TriggerServerEvent("sky_voice:ptt", true)
+    active_slot = slot
+    active_channel = state[slot]
+    TriggerServerEvent("sky_voice:ptt", true, slot)
 end
 
 local radio_command = "+" .. Config.Commands.Radio
-RegisterCommand(radio_command, start_radio, false)
-RegisterCommand("-" .. Config.Commands.Radio, VoiceClient.ReleaseRadio, false)
+RegisterCommand(radio_command, function() start_radio("radio") end, false)
+RegisterCommand("-" .. Config.Commands.Radio, function()
+    if active_slot == "radio" then VoiceClient.ReleaseRadio() end
+end, false)
 RegisterKeyMapping(radio_command, VoiceText.push_to_talk, "keyboard", GetConvar("voice_defaultRadio", Config.radio_key))
+
+if Config.Provider == "teamspeak" then
+    local name = Config.Commands.TeamSpeakSecondaryRadio
+    RegisterCommand("+" .. name, function() start_radio("secondary_radio") end, false)
+    RegisterCommand("-" .. name, function()
+        if active_slot == "secondary_radio" then VoiceClient.ReleaseRadio() end
+    end, false)
+    RegisterKeyMapping("+" .. name, "Voice · " .. VoiceText.secondary_radio .. " (" .. VoiceText.voice_ptt .. ")",
+        "keyboard", Config.TeamSpeak.SecondaryRadioKey)
+end
+
+local function transmitting(state)
+    if active_slot == "secondary_radio" then return state.secondary_transmitting end
+    return state.transmitting
+end
 
 exports("getRadioCommand", function()
     return radio_command
@@ -60,10 +82,11 @@ end)
 
 AddEventHandler("sky_voice:stateChanged", function()
     local state = VoiceClient.state
-    if held and (state.error or state.muted or state.radio ~= active_channel) then
+    if held and (state.error or state.muted or state[active_slot] ~= active_channel
+        or (state.backend == "teamspeak" and not state.teamspeak_connected)) then
         VoiceClient.ReleaseRadio()
     end
-    if worker or not held or not state.transmitting then return end
+    if worker or not held or not transmitting(state) then return end
 
     worker = true
     report_activity(true)
@@ -75,7 +98,7 @@ AddEventHandler("sky_voice:stateChanged", function()
             active_animation = { dict = animation.dict, clip = animation.clip }
             RequestAnimDict(animation.dict)
         end
-        while held and VoiceClient.state.transmitting do
+        while held and transmitting(VoiceClient.state) do
             local now = GetGameTimer()
             if VoiceClient.settings_open or IsPauseMenuActive()
                 or (VoiceClient.state.backend == "legacy" and not LegacyVoice.ready)
@@ -90,11 +113,14 @@ AddEventHandler("sky_voice:stateChanged", function()
                 TaskPlayAnim(ped, animation.dict, animation.clip, 4.0, -4.0, -1, 49, 0.0, false, false, false)
             end
 
-            -- The game keeps ownership of microphone capture and audio encoding.
-            SetControlNormal(0, 249, 1.0)
-            SetControlNormal(1, 249, 1.0)
-            SetControlNormal(2, 249, 1.0)
-            Wait(0)
+            if VoiceClient.state.backend == "teamspeak" then
+                Wait(50)
+            else
+                SetControlNormal(0, 249, 1.0)
+                SetControlNormal(1, 249, 1.0)
+                SetControlNormal(2, 249, 1.0)
+                Wait(0)
+            end
         end
         stop_animation()
         report_activity(false)

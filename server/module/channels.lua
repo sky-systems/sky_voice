@@ -107,9 +107,9 @@ function VoiceChannels.GetOrCreate(kind, rooms, id)
     local room = rooms[id]
     if room then return room end
 
-    local channel, profile
+    local channel
+    local profile = (VoiceServer.enhanced or VoiceServer.teamspeak) and channel_defaults()[kind]
     if VoiceServer.enhanced then
-        profile = channel_defaults()[kind]
         channel = EnhancedVoice.Create(profile.mode, profile.distance)
         if channel == nil then return end
     end
@@ -132,12 +132,16 @@ local function join_replacement(room, replacement)
 end
 
 function VoiceChannels.SetRoomMode(room, mode, distance)
-    if not VoiceServer.enhanced then return false, "unsupported_backend" end
+    if VoiceServer.legacy then return false, "unsupported_backend" end
     if not room then return false, "not_ready" end
 
     local profile = mode == "default" and channel_defaults()[room.kind] or channel_profile(mode, distance)
     if not profile then return false, "invalid_setting" end
     if room.profile.mode == profile.mode and room.profile.distance == profile.distance then return true end
+    if VoiceServer.teamspeak then
+        room.profile = profile
+        return true
+    end
 
     local channel = EnhancedVoice.Create(profile.mode, profile.distance)
     if channel == nil then return false, "capacity" end
@@ -156,7 +160,7 @@ function VoiceChannels.SetRoomMode(room, mode, distance)
 end
 
 exports("setDefaultChannelMode", function(kind, mode, distance)
-    if not VoiceServer.enhanced then return false, "unsupported_backend" end
+    if VoiceServer.legacy then return false, "unsupported_backend" end
     if kind ~= "radio" and kind ~= "call" then return false, "invalid_setting" end
     local profile = channel_profile(mode, distance)
     if not profile then return false, "invalid_setting" end
@@ -193,7 +197,11 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
 
     player[kind] = room
     player["last_" .. kind] = old_room and old_room.id or 0
-    if kind == "radio" then player.transmitting = false end
+    if kind == "radio" then
+        player.transmitting = false
+        if id == 0 and not player.secondary_radio then player.radio_speaker = nil end
+    end
+    if kind == "call" then player.call_speaker = nil end
     if room then
         local active = kind == "call"
         room.members[player_src] = active

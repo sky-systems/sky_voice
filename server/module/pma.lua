@@ -19,7 +19,7 @@ function VoiceServer.PublishPma(player, state)
     if not last then
         bag:set("voiceIntent", "speech", true)
         bag:set("disableRadio", 0, true)
-        if not VoiceServer.enhanced then bag:set("assignedChannel", player.source, true) end
+        if VoiceServer.legacy then bag:set("assignedChannel", player.source, true) end
         last = {}
     end
     if state.radio ~= last.radio then
@@ -147,7 +147,7 @@ AddEventHandler("onResourceStop", function(name)
             bag:set("radioActive", false, true)
             bag:set("muted", false, true)
             bag:set("proximity", {}, true)
-            if not VoiceServer.enhanced then MumbleSetPlayerMuted(src, false) end
+            if VoiceServer.legacy then MumbleSetPlayerMuted(src, false) end
         end
         return
     end

@@ -19,6 +19,8 @@ function VoiceServer.LeaveSecondaryRadio(player)
 
     local src = player.source
     player.secondary_radio = nil
+    player.secondary_transmitting = nil
+    if not player.radio then player.radio_speaker = nil end
     room.listeners[src] = nil
     -- Moving to the primary slot in the same room keeps the native membership.
     if room.members[src] == nil then
@@ -106,12 +108,22 @@ function VoiceServer.RevalidateRadios()
     end
 end
 
-local function set_talking(active)
-    local player = VoiceServer.players[tonumber(source)]
+function VoiceServer.SetRadioTalking(player, active, secondary)
+    if secondary then
+        if not VoiceServer.teamspeak or not player or not player.secondary_radio
+            or ((player.secondary_transmitting == true) == active) then return end
+        if active and (not player.teamspeak_id or player.muted or player.transmitting) then return end
+        local now = GetGameTimer()
+        if active and player.last_ptt and now - player.last_ptt < 120 then return end
+        if active then player.last_ptt = now end
+        player.secondary_transmitting = active or nil
+        VoiceServer.Publish(player)
+        return
+    end
     if not player or not player.radio or type(active) ~= "boolean" or active == player.transmitting then return end
 
     if active then
-        if player.muted then return end
+        if player.muted or (VoiceServer.teamspeak and (not player.teamspeak_id or player.secondary_transmitting)) then return end
         local now = GetGameTimer()
         if player.last_ptt and now - player.last_ptt < 120 then return end
         player.last_ptt = now
@@ -126,8 +138,13 @@ local function set_talking(active)
     VoiceServer.Publish(player)
     VoiceChannels.Notify(room, player.source, active)
 end
-RegisterNetEvent("sky_voice:ptt", set_talking)
-RegisterNetEvent("pma-voice:setTalkingOnRadio", set_talking)
+RegisterNetEvent("sky_voice:ptt", function(active, slot)
+    if type(active) ~= "boolean" then return end
+    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, slot == "secondary_radio")
+end)
+RegisterNetEvent("pma-voice:setTalkingOnRadio", function(active)
+    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active)
+end)
 
 local function set_player_radio(value, channel, secondary)
     local player_src = VoiceServer.ConnectedPlayer(value)

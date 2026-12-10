@@ -31,7 +31,8 @@ VoiceClient.hud = hud
 local range_label
 local range_distance
 local range_voice = "idle"
-local primary_radio, secondary_radio, radio_transmitting = 0, 0, false
+local primary_radio, secondary_radio = 0, 0
+local radio_transmitting, secondary_transmitting = false, false
 local in_call = false
 local mute_visible = false
 local mute_duration
@@ -44,7 +45,7 @@ local function radio_label(channel, label)
 end
 
 local function send_range_hud()
-    local reason = VoiceText.hud_voice[range_voice]
+    local reason = VoiceText.hud_voice[range_voice] or VoiceLocales.en.hud_voice[range_voice]
     SendNUIMessage({
         action = "sky_voice:rangeHud",
         visible = hud.range_enabled and (range_label ~= nil or reason ~= nil
@@ -59,6 +60,7 @@ local function send_range_hud()
         radio = radio_label(primary_radio, VoiceText.hud_radio),
         secondary_radio = radio_label(secondary_radio, VoiceText.hud_secondary_radio),
         radio_transmitting = radio_transmitting,
+        secondary_transmitting = secondary_transmitting,
         call = in_call and VoiceText.hud_call or nil
     })
 end
@@ -154,10 +156,12 @@ AddEventHandler("sky_voice:stateChanged", function()
     local primary = available and state.radio or 0
     local secondary = available and state.secondary_radio or 0
     local transmitting = primary ~= 0 and state.transmitting == true
+    local secondary_active = secondary ~= 0 and state.secondary_transmitting == true
     local call_active = available and (state.call or 0) > 0 or false
     local connections_changed = primary ~= primary_radio or secondary ~= secondary_radio
-        or transmitting ~= radio_transmitting or call_active ~= in_call
-    primary_radio, secondary_radio, radio_transmitting = primary, secondary, transmitting
+        or transmitting ~= radio_transmitting or secondary_active ~= secondary_transmitting or call_active ~= in_call
+    primary_radio, secondary_radio = primary, secondary
+    radio_transmitting, secondary_transmitting = transmitting, secondary_active
     in_call = call_active
     watch_range_voice()
     if connections_changed and hud.range_enabled then send_range_hud() end

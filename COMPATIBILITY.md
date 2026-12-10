@@ -132,18 +132,58 @@ The server applies each request to the sending player. Use the client exports fo
 
 ## SaltyChat events
 
-For integrations that consume SaltyChat events, declare `dependency 'sky_voice'` and listen with `AddEventHandler` on the client. Sky Voice publishes these events on Legacy and Enhanced and pauses them while a resource named `saltychat` is running. [SaltyChat event reference](https://github.com/SaltyHub-net/saltychat-fivem/blob/2e816b0ce56479ee55e29069747160d27fa2e405/README.md#events)
+Declare `dependency 'sky_voice'` and register client-local handlers. Sky Voice uses the selected backend's audio state and pauses its events while the original `saltychat` resource is running. [SaltyChat event reference](https://github.com/SaltyHub-net/saltychat-fivem/blob/2e816b0ce56479ee55e29069747160d27fa2e405/README.md#events)
 
-| Event | Arguments | FiveM source |
-| --- | --- | --- |
-| `SaltyChat_PluginStateChanged` | `state` | `0` while waiting or stopped, `2` when the FiveM voice backend is ready. |
-| `SaltyChat_TalkStateChanged` | `talking` | Local voice activity reported by FiveM. |
-| `SaltyChat_VoiceRangeChanged` | `distance, index, rangeCount` | Effective distance in metres, zero-based range index and preset count. A distance outside the preset list has index `-1`. |
-| `SaltyChat_MicStateChanged` | `muted` | Effective in-game mute from the Sky Voice server mute and the available FiveM voice and mic toggles. |
-| `SaltyChat_MicEnabledChanged` | `enabled` | FiveM microphone setting when exposed by the client. |
-| `SaltyChat_SoundStateChanged` | `muted` | FiveM voice output when voice chat is off or its volume is zero. |
-| `SaltyChat_SoundEnabledChanged` | `enabled` | FiveM voice chat setting when exposed by the client. |
-| `SaltyChat_RadioChannelChanged` | `channel, primary` | The channel as a string, or `nil` on leave. `primary` selects the primary or secondary slot. |
-| `SaltyChat_RadioTrafficStateChanged` | `primaryReceive, primaryTransmit, secondaryReceive, secondaryTransmit` | Receive flags follow both radio rosters. Primary transmit follows server-confirmed push-to-talk. Secondary transmit is always `false`. |
+### Connection, speech and range
 
-Microphone and sound events describe settings exposed by the FiveM client and can be used to update an in-game HUD.
+```lua
+AddEventHandler("SaltyChat_PluginStateChanged", function(state)
+    SetVoiceReady(state == 2)
+end)
+
+AddEventHandler("SaltyChat_TalkStateChanged", function(talking)
+    SetSpeaking(talking)
+end)
+
+AddEventHandler("SaltyChat_VoiceRangeChanged", function(distance, index, rangeCount)
+    SetRange(distance, index, rangeCount)
+end)
+```
+
+`0` means waiting or disconnected and `2` means ready. The range index is zero-based. Custom ranges outside the presets report `-1`.
+
+### Microphone and sound
+
+```lua
+AddEventHandler("SaltyChat_MicStateChanged", function(muted) SetMicrophoneMuted(muted) end)
+AddEventHandler("SaltyChat_MicEnabledChanged", function(enabled) SetMicrophoneEnabled(enabled) end)
+AddEventHandler("SaltyChat_SoundStateChanged", function(muted) SetVoiceMuted(muted) end)
+AddEventHandler("SaltyChat_SoundEnabledChanged", function(enabled) SetVoiceEnabled(enabled) end)
+```
+
+### Radio
+
+```lua
+AddEventHandler("SaltyChat_RadioChannelChanged", function(channel, primary)
+    SetRadioChannel(channel, primary)
+end)
+
+AddEventHandler("SaltyChat_RadioTrafficStateChanged", function(primaryReceive, primaryTransmit, secondaryReceive, secondaryTransmit)
+    SetRadioTraffic(primaryReceive, primaryTransmit, secondaryReceive, secondaryTransmit)
+end)
+```
+
+Channels are reported as strings or `nil` after leaving. Secondary transmission is supported in [TeamSpeak mode](teamspeak/README.md).
+
+### SaltyChat-style client reads
+
+```lua
+local ready = exports.sky_voice:GetPluginState() == 2
+local distance = exports.sky_voice:GetVoiceRange()
+local primary = exports.sky_voice:GetRadioChannel(true)
+local secondary = exports.sky_voice:GetRadioChannel(false)
+local volume = exports.sky_voice:GetRadioVolume()
+local micClicks = exports.sky_voice:GetMicClick()
+```
+
+`GetRadioVolume()` returns a value from `0.0` to `1.0`. For channel assignment, calls and microphone stations, use the [Sky Voice API](README.md#sky-voice-api). For direct connection/status events, see the [TeamSpeak-only API](teamspeak/README.md#teamspeak-only-api).

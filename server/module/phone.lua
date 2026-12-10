@@ -42,6 +42,23 @@ exports("setCallChannelMode", function(call_id, mode, distance)
     return VoiceChannels.SetRoomMode(rooms and rooms[tonumber(call_id)], mode, distance)
 end)
 
+exports("setPlayerCallSpeaker", function(value, enabled)
+    if type(enabled) ~= "boolean" then return false, "invalid_setting" end
+    if not VoiceServer.teamspeak then return false, "unsupported_backend" end
+    local src = VoiceServer.ConnectedPlayer(value)
+    local player = src and VoiceServer.players[src]
+    local room = player and player.call
+    if not room then return false, "not_ready" end
+    local owner = GetInvokingResource()
+    if not owner or calls[owner] ~= room.registry then return false, "call_busy" end
+
+    if (player.call_speaker == true) ~= enabled then
+        player.call_speaker = enabled
+        VoiceServer.Publish(player)
+    end
+    return true
+end)
+
 exports("setPlayerCallMuted", function(value, muted)
     if type(muted) ~= "boolean" then return false, "invalid_setting" end
     local player_src = VoiceServer.ConnectedPlayer(value)

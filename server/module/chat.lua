@@ -7,7 +7,8 @@ local function send_chat_permissions()
     TriggerClientEvent("sky_voice:chatSuggestions", player_src, not VoiceServer.enhanced,
         can_manage and Config.allow_ingame_range_edit ~= false,
         IsPlayerAceAllowed(player_src, "command." .. Config.Commands.Mute),
-        can_manage and Config.Megaphone.Enabled and (target == "none" or target == "ox_target"))
+        can_manage and Config.Megaphone.Enabled and (target == "none" or target == "ox_target"),
+        VoiceServer.teamspeak)
 end
 
 -- The stock chat sends chat:init once its NUI can receive suggestions.

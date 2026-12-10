@@ -18,6 +18,10 @@ local function mute_player(src, muted, duration, moderator, reason)
     local mute = muted and { duration = duration, reason = mute_reason(reason) } or nil
     player.muted = muted
     player.mute_info = mute
+    if muted then
+        player.teamspeak_talk = false
+        player.secondary_transmitting = nil
+    end
     if muted and player.transmitting then
         player.transmitting = false
         player.radio.members[src] = false
@@ -25,7 +29,7 @@ local function mute_player(src, muted, duration, moderator, reason)
     end
     if VoiceServer.enhanced then
         EnhancedVoice.SetMuted(player)
-    else
+    elseif VoiceServer.legacy then
         MumbleSetPlayerMuted(src, muted)
     end
     VoiceServer.Publish(player)

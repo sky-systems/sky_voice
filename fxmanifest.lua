@@ -6,6 +6,7 @@ description "Standalone voice for FiveM Legacy and Enhanced"
 version "1.0.0"
 
 dependency "/onesync"
+node_version "22"
 provide "pma-voice"
 
 shared_scripts {
@@ -25,7 +26,9 @@ server_scripts {
     "server/module/pma.lua",
     "server/module/moderation.lua",
     "server/module/megaphone.lua",
-    "server/module/chat.lua"
+    "server/module/chat.lua",
+    "server/module/teamspeak.lua",
+    "server/teamspeak/gateway.js"
 }
 
 client_scripts {
@@ -40,7 +43,8 @@ client_scripts {
     "client/module/radio.lua",
     "client/module/settings.lua",
     "client/module/pma.lua",
-    "client/module/chat.lua"
+    "client/module/chat.lua",
+    "client/module/teamspeak.lua"
 }
 
 ui_page "ui/index.html"
@@ -48,5 +52,6 @@ ui_page "ui/index.html"
 files {
     "ui/index.html",
     "ui/settings.css",
-    "ui/settings.js"
+    "ui/settings.js",
+    "ui/teamspeak.js"
 }

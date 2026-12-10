@@ -8,7 +8,7 @@ local function legacy_only(handler)
     return function(...)
         local state = VoiceClient.state
         if not state or state.error then return false, state and state.error or "not_ready" end
-        if state.backend == "enhanced" then return false, "unsupported_backend" end
+        if state.backend ~= "legacy" then return false, "unsupported_backend" end
         return handler(...)
     end
 end
@@ -271,6 +271,9 @@ end)
 RegisterCommand(Config.Commands.Volume, function(_, args)
     VoiceClient.SetVolume("radio", args[1])
     VoiceClient.SetVolume("call", args[1])
+    if VoiceClient.state and VoiceClient.state.backend == "teamspeak" then
+        VoiceClient.SetVolume("secondary_radio", args[1])
+    end
 end, false)
 
 RegisterCommand(Config.Commands.Intent, legacy_only(function(_, args)

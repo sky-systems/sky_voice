@@ -37,7 +37,7 @@ Configure speaking ranges in-game, listen on a second radio channel and set up f
 
 1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and place the folder containing `fxmanifest.lua` in your server's resources as `sky_voice`. Both archives include the UI.
 2. Enable OneSync and disable other voice managers, including built-in voice in resources such as vMenu. If you're replacing pma-voice, move its original folder outside the active resources directory and remove its startup entry.
-3. Add the block for your edition to `server.cfg`.
+3. Add the native block for your edition to `server.cfg`. To pilot the optional provider, follow the [TeamSpeak 3 setup](teamspeak/README.md).
 
 ### Enhanced
 
@@ -322,14 +322,15 @@ end)
 
 | Field | Value |
 | --- | --- |
-| `backend` | `"legacy"` or `"enhanced"`. |
+| `backend` | `"legacy"`, `"enhanced"` or `"teamspeak"`. |
 | `mode` and `mode_name` | One-based server preset index and stable preset name. |
 | `distance` | Speaking distance in metres from the server preset or override. |
 | `proximity_overridden` | Boolean indicating a server-side distance override. |
 | `radio`, `secondary_radio` and `call` | Primary radio, secondary radio and call channel IDs. `0` means the player has no channel of that type. |
-| `radio_receive` | On supported Enhanced builds, a table with boolean `radio` and `secondary_radio` receive preferences. |
+| `radio_receive` | On supported Enhanced builds and in TeamSpeak mode, a table with boolean `radio` and `secondary_radio` receive preferences. |
 | `call_muted` | Whether the player's microphone is muted for their active call. |
-| `transmitting` | Boolean indicating server-confirmed radio push-to-talk. |
+| `transmitting` | Boolean indicating server-confirmed primary radio push-to-talk. |
+| `teamspeak_connected` and `secondary_transmitting` | Active plugin link and secondary radio PTT in TeamSpeak mode. |
 | `muted` | Server mute flag. |
 | `mute_duration` | Applied mute duration in seconds, or `0` for an indefinite mute. Present while muted. |
 | `mute_reason` | Reason for the active server mute, if supplied. |
@@ -345,7 +346,7 @@ On Legacy, local pma distance overrides and mode lists take precedence in the cl
 
 | Code | Meaning |
 | --- | --- |
-| `voice_conflict` | The original pma-voice resource is running. |
+| `voice_conflict` | Another voice provider is running or Enhanced's native voice is enabled in the TeamSpeak profile. |
 | `voice_disabled` | Server voice chat is disabled on Enhanced. |
 | `mumble_enabled` | Enhanced is using Mumble compatibility. |
 | `artifact_unsupported` | The server artifact lacks the required Enhanced voice natives. |
@@ -353,6 +354,8 @@ On Legacy, local pma distance overrides and mode lists take precedence in the cl
 | `not_ready` | The voice session is still connecting. The client retries automatically. Reopen Voice Settings to retry if the notice persists. |
 
 ## Events
+
+The events below belong to the FiveM resource and apply to both voice providers. See [TeamSpeak-only events and exports](teamspeak/README.md#teamspeak-only-api) for plugin connection, microphone and output state.
 
 ### Sky Voice client events
 

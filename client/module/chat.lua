@@ -20,7 +20,7 @@ local function include(entries, key, enabled)
     end
 end
 
-RegisterNetEvent("sky_voice:chatSuggestions", function(legacy, can_manage, can_mute, can_place_microphone)
+RegisterNetEvent("sky_voice:chatSuggestions", function(playback, can_manage, can_mute, can_place_microphone, teamspeak)
     if source ~= 65535 then return end
 
     local entries = { suggestions.Settings, suggestions.Cycle }
@@ -28,8 +28,8 @@ RegisterNetEvent("sky_voice:chatSuggestions", function(legacy, can_manage, can_m
     published.Cycle = true
 
     include(entries, "Admin", can_manage)
-    include(entries, "Volume", legacy)
-    include(entries, "Intent", legacy and GetConvarInt("voice_allowSetIntent", 1) == 1)
+    include(entries, "Volume", playback)
+    include(entries, "Intent", playback and not teamspeak and GetConvarInt("voice_allowSetIntent", 1) == 1)
     include(entries, "Mute", can_mute)
     include(entries, "Microphone", can_place_microphone)
     TriggerEvent("chat:addSuggestions", entries)

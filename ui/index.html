@@ -6,6 +6,7 @@
     <title>Voice Settings</title>
     <link rel="stylesheet" href="settings.css">
     <script defer src="settings.js"></script>
+    <script defer src="teamspeak.js"></script>
 </head>
 <body>
     <aside id="station-hint" class="station-hint" role="status" hidden>
@@ -65,11 +66,23 @@
                             <div id="modes" class="modes"></div>
                         </section>
 
+                        <div id="teamspeak-activation-row" class="group setting-row" hidden>
+                            <label for="teamspeak-activation" data-label="voice_mode"></label>
+                            <select id="teamspeak-activation">
+                                <option value="ptt" data-label="voice_ptt"></option>
+                                <option value="activated" data-label="voice_activated"></option>
+                            </select>
+                        </div>
                         <div id="playback" class="group" hidden>
                             <div class="volume-row">
                                 <label for="radio-volume" data-label="radio_volume"></label>
                                 <input id="radio-volume" name="radio" type="range" min="0" max="100">
                                 <output for="radio-volume"></output>
+                            </div>
+                            <div id="secondary-radio-volume-row" class="volume-row" hidden>
+                                <label id="secondary-radio-volume-label" for="secondary-radio-volume"></label>
+                                <input id="secondary-radio-volume" name="secondary_radio" type="range" min="0" max="100">
+                                <output for="secondary-radio-volume"></output>
                             </div>
                             <div class="volume-row">
                                 <label for="call-volume" data-label="call_volume"></label>

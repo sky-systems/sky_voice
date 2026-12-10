@@ -7,6 +7,12 @@ local select_admin
 local empty_receive = {}
 local native_output = false
 local valid_outputs = { left = true, center = true, right = true }
+local teamspeak_preferences_queued = false
+local stored_activation = GetResourceKvpString("teamspeak_activation")
+local activation = Config.TeamSpeak.VoiceActivation == true
+if Config.TeamSpeak.AllowPlayerVoiceActivation ~= false and stored_activation then
+    activation = stored_activation == "true"
+end
 
 local function stored_output(kind)
     local side = GetResourceKvpString(kind .. "_output")
@@ -19,6 +25,7 @@ local outputs = {
 }
 VoiceClient.volumes = {
     radio = tonumber(GetResourceKvpString("radio_volume")) or 60,
+    secondary_radio = tonumber(GetResourceKvpString("secondary_radio_volume")) or 60,
     call = tonumber(GetResourceKvpString("call_volume")) or 80,
     click_on = tonumber(GetResourceKvpString("click_on_volume")) or 60,
     click_off = tonumber(GetResourceKvpString("click_off_volume")) or 60
@@ -30,16 +37,37 @@ for kind, percent in pairs(volumes) do
     if kind == "radio" or kind == "call" then LegacyVoice.SetVolume(kind, volumes[kind]) end
 end
 
-local function legacy_playback()
+local function teamspeak_playback()
     local state = VoiceClient.state
-    return state and not state.error and state.backend == "legacy"
+    return state and not state.error and state.backend == "teamspeak"
+end
+
+local function editable_playback()
+    local state = VoiceClient.state
+    return state and not state.error and (state.backend == "legacy" or state.backend == "teamspeak")
+end
+
+function VoiceClient.SendTeamSpeakPlayback()
+    if not teamspeak_playback() or teamspeak_preferences_queued then return end
+    teamspeak_preferences_queued = true
+    SetTimeout(120, function()
+        teamspeak_preferences_queued = false
+        if not teamspeak_playback() then return end
+        TriggerServerEvent("sky_voice:teamspeak:playback", {
+            radio = volumes.radio, secondary_radio = volumes.secondary_radio, call = volumes.call,
+            radio_output = outputs.radio, secondary_radio_output = outputs.secondary_radio,
+            voice_activation = activation
+        })
+    end)
 end
 
 local function refresh_radio_output()
-    local native = legacy_playback() and GetConvar("voice_useNativeAudio", "false")
-    local supported = native == "true" or native == "1"
+    local teamspeak = teamspeak_playback()
+    local native = editable_playback() and not teamspeak and GetConvar("voice_useNativeAudio", "false")
+    local supported = teamspeak or native == "true" or native == "1"
     if native_output == supported then return false end
     native_output = supported
+    if teamspeak then return true end
     for kind, side in pairs(outputs) do
         if not LegacyVoice.SetRadioOutput(kind, supported and side or "center") then
             outputs[kind] = "center"
@@ -60,7 +88,8 @@ local function send_settings(open_admin)
             backend = shown_state.backend,
             mode = shown_state.mode,
             error = shown_state.error,
-            radio_receive = shown_state.radio_receive
+            radio_receive = shown_state.radio_receive,
+            teamspeak_connected = shown_state.teamspeak_connected
         },
         admin = admin and { modes = admin.modes, default_mode = admin.default_mode, revision = admin.revision },
         profile_revision = VoiceClient.profile_revision,
@@ -71,13 +100,20 @@ local function send_settings(open_admin)
         max_proximity_distance = Config.max_proximity_distance,
         max_modes = Config.max_modes,
         hud = VoiceClient.hud,
-        playback = legacy_playback() and {
+        playback = editable_playback() and {
             radio = volumes.radio,
+            secondary_radio = teamspeak_playback() and volumes.secondary_radio or nil,
             call = volumes.call,
             radio_output = native_output and outputs.radio or nil,
             secondary_radio_output = native_output and outputs.secondary_radio or nil
         },
-        game_voice = game_voice
+        teamspeak = teamspeak_playback() and {
+            disconnected = VoiceText.teamSpeakDisconnected or VoiceLocales.en.teamSpeakDisconnected,
+            secondary_volume = VoiceText.teamSpeakSecondaryVolume or VoiceLocales.en.teamSpeakSecondaryVolume,
+            voice_activation = activation,
+            editable_activation = Config.TeamSpeak.AllowPlayerVoiceActivation ~= false
+        } or nil,
+        game_voice = not teamspeak_playback() and game_voice or nil
     })
 end
 
@@ -156,11 +192,24 @@ RegisterNUICallback("change", function(data, cb)
 end)
 
 local function can_edit_playback(data)
-    return VoiceClient.settings_open and legacy_playback() and type(data) == "table"
+    return VoiceClient.settings_open and editable_playback() and type(data) == "table"
 end
 
+RegisterNUICallback("teamspeakActivation", function(data, cb)
+    if not can_edit_playback(data) or not teamspeak_playback()
+        or Config.TeamSpeak.AllowPlayerVoiceActivation == false or type(data.enabled) ~= "boolean" then
+        cb({ ok = false, error = "invalid_setting" })
+        return
+    end
+    activation = data.enabled
+    SetResourceKvp("teamspeak_activation", tostring(activation))
+    VoiceClient.SendTeamSpeakPlayback()
+    cb({ ok = true })
+end)
+
 RegisterNUICallback("volume", function(data, cb)
-    if not can_edit_playback(data) or (data.kind ~= "radio" and data.kind ~= "call") then
+    if not can_edit_playback(data) or (data.kind ~= "radio" and data.kind ~= "call"
+        and not (data.kind == "secondary_radio" and teamspeak_playback())) then
         cb({ ok = false, error = "invalid_setting" })
         return
     end
@@ -178,27 +227,32 @@ RegisterNUICallback("radioOutput", function(data, cb)
         cb({ ok = false, error = "unsupported_backend" })
         return
     end
-    if not LegacyVoice.SetRadioOutput(data.kind, data.value) then
+    if not teamspeak_playback() and not LegacyVoice.SetRadioOutput(data.kind, data.value) then
         cb({ ok = false, error = "radio_output_unavailable" })
         return
     end
 
     outputs[data.kind] = data.value
     SetResourceKvp(data.kind .. "_output", data.value)
+    VoiceClient.SendTeamSpeakPlayback()
     cb({ ok = true })
 end)
 
 function VoiceClient.SetVolume(kind, value)
     local percent = tonumber(value)
     if not percent or not (percent >= 0 and percent <= 100) then return false, "invalid_setting" end
-    if kind == "radio" or kind == "call" then
+    local playback_volume = kind == "radio" or kind == "call" or kind == "secondary_radio"
+    if playback_volume then
         if VoiceClient.state and VoiceClient.state.backend == "enhanced" then return false, "unsupported_backend" end
-        LegacyVoice.SetVolume(kind, percent)
+        if not teamspeak_playback() and kind ~= "secondary_radio" then LegacyVoice.SetVolume(kind, percent) end
     end
     volumes[kind] = percent
     SetResourceKvp(("%s_volume"):format(kind), tostring(percent))
     LocalPlayer.state:set(kind, percent, true)
-    if (kind == "radio" or kind == "call") and VoiceClient.settings_open then send_settings() end
+    if playback_volume then
+        VoiceClient.SendTeamSpeakPlayback()
+        if VoiceClient.settings_open then send_settings() end
+    end
     return true
 end
 
@@ -211,6 +265,7 @@ AddEventHandler("sky_voice:stateChanged", function()
     local previous = shown_state and shown_state.radio_receive or empty_receive
     if output_changed or not shown_state or not state or state.backend ~= shown_state.backend or state.error ~= shown_state.error
         or state.mode ~= shown_state.mode or VoiceClient.local_mode_index ~= shown_mode_index
+        or state.teamspeak_connected ~= shown_state.teamspeak_connected
         or receive.radio ~= previous.radio or receive.secondary_radio ~= previous.secondary_radio then
         send_settings()
     end

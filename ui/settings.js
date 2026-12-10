@@ -46,6 +46,10 @@ const status = document.getElementById("status");
 const error = document.getElementById("error");
 const modes = document.getElementById("modes");
 const playback = document.getElementById("playback");
+const teamspeakActivationRow = document.getElementById("teamspeak-activation-row");
+const teamspeakActivation = document.getElementById("teamspeak-activation");
+const secondaryVolumeRow = document.getElementById("secondary-radio-volume-row");
+const secondaryVolumeLabel = document.getElementById("secondary-radio-volume-label");
 const radioOutputs = document.getElementById("radio-outputs");
 const radioReception = document.getElementById("radio-reception");
 const receiveButtons = radioReception.querySelectorAll("button");
@@ -245,12 +249,21 @@ function render(message) {
         renderModeDraft(message.admin.default_mode);
     }
     controls.hidden = !state || Boolean(state.error);
-    status.hidden = !controls.hidden;
+    const waitingForTeamSpeak = message.teamspeak && !state?.teamspeak_connected;
+    status.hidden = !controls.hidden && !waitingForTeamSpeak;
     status.textContent = state && state.error ? labels.errors[state.error] : labels.connecting;
+    if (waitingForTeamSpeak) {
+        status.textContent = message.teamspeak.disconnected;
+    }
     renderHudSettings(message.hud);
     if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
 
     playback.hidden = !message.playback;
+    teamspeakActivationRow.hidden = !message.teamspeak;
+    teamspeakActivation.disabled = !message.teamspeak?.editable_activation;
+    if (message.teamspeak) teamspeakActivation.value = message.teamspeak.voice_activation ? "activated" : "ptt";
+    secondaryVolumeRow.hidden = !message.teamspeak;
+    secondaryVolumeLabel.textContent = message.teamspeak?.secondary_volume || "";
     radioOutputs.hidden = !message.playback?.radio_output;
     for (const field of playbackFields) {
         const value = message.playback?.[field.key];
@@ -353,6 +366,26 @@ for (const input of hudInputs) {
         change("hud", { key: input.name, value });
     });
 }
+teamspeakActivation.addEventListener("change", async () => {
+    if (!data?.teamspeak?.editable_activation) return;
+    const enabled = teamspeakActivation.value === "activated";
+    const currentSession = session;
+    teamspeakActivation.disabled = true;
+    try {
+        const response = await post("teamspeakActivation", { enabled });
+        if (currentSession !== session || !data.teamspeak) return;
+        if (response.ok) data.teamspeak.voice_activation = enabled;
+        else showError(response.error);
+    } catch {
+        if (currentSession === session) showError("timeout");
+    } finally {
+        if (currentSession === session && data.teamspeak) {
+            teamspeakActivation.value = data.teamspeak.voice_activation ? "activated" : "ptt";
+            teamspeakActivation.disabled = !data.teamspeak.editable_activation;
+        }
+    }
+});
+
 for (const button of receiveButtons) {
     button.addEventListener("click", () => {
         const slot = button.dataset.radioSlot;
@@ -437,7 +470,8 @@ function renderHudLabel(element, value) {
 
 function renderRangeHud({
     visible, position, label, distance, language, unit, voice_state: voiceState, voice_reason: voiceReason,
-    radio, secondary_radio: secondaryRadio, radio_transmitting: radioTransmitting, call
+    radio, secondary_radio: secondaryRadio, radio_transmitting: radioTransmitting,
+    secondary_transmitting: secondaryTransmitting, call
 }) {
     const hasRange = typeof label === "string" && Number.isFinite(distance);
     if (hasRange) {
@@ -455,6 +489,7 @@ function renderRangeHud({
     const hasConnection = Boolean(radio || secondaryRadio || call);
     rangeHudConnections.hidden = !hasConnection;
     rangeHudRadio.dataset.transmitting = String(radioTransmitting === true);
+    rangeHudSecondaryRadio.dataset.transmitting = String(secondaryTransmitting === true);
 
     const nextPosition = position || "bottom-right";
     const hidden = visible === false || (!hasRange && !voiceReason && !hasConnection);
