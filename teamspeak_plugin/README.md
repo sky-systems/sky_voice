@@ -59,7 +59,7 @@ FiveM calculates which players can hear each other. Before whispering, each plug
 
 ## Test and status
 
-In TeamSpeak, open **Plugins → Sky Voice → Test / Status**. The report appears in the current TeamSpeak tab. It shows the local WebSocket, the FiveM connection, the expected and current TeamSpeak server and channel, the microphone or PTT state, and the number of authorized listeners. Selecting a TeamSpeak user also shows their numeric TS3 client ID. The Sky Voice label appears when the plugin has recognized an active voice session for that user.
+In TeamSpeak, open **Plugins → Sky Voice → Test / Status**. The report appears in the current TeamSpeak tab. It shows the local WebSocket, the FiveM connection, the expected and current TeamSpeak server and channel, the microphone or PTT state, and the number of authorized listeners. Selecting a TeamSpeak user shows the public **Unique ID** of their TeamSpeak identity. The Sky Voice label appears when the plugin has recognized an active voice session for that user.
 
 ## Controls
 

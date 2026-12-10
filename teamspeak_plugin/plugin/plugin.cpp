@@ -581,9 +581,10 @@ SKY_EXPORT void ts3plugin_infoData(uint64 handler, uint64 id, PluginItemType typ
         value = "Channel ID " + std::to_string(id);
     } else if (type == PLUGIN_CLIENT) {
         const auto client = static_cast<anyID>(id);
-        value = "Client ID " + std::to_string(id);
         const auto uid = peerUid(handler, client);
-        if (!uid.empty() && peerSessions.active(handler, client, uid)) value += " · Sky Voice active";
+        if (uid.empty()) return;
+        value = "Unique ID " + uid;
+        if (peerSessions.active(handler, client, uid)) value += " · Sky Voice active";
     } else {
         return;
     }
