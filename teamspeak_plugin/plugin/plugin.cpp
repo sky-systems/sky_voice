@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "peers.hpp"
 #include "transport.hpp"
 
 #include <algorithm>
@@ -7,6 +8,8 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -34,12 +37,13 @@ std::jthread worker;
 std::jthread discovery;
 std::atomic<unsigned> revision{0};
 std::atomic<uint64> managedHandler{0};
+std::atomic<unsigned> channelRevision{0};
 std::atomic<int64_t> validUntil{0};
 enum class CaptureRoute { blocked, proximity, radio };
 std::atomic<CaptureRoute> captureRoute{CaptureRoute::blocked};
 std::atomic<bool> radioHeld{false};
 std::atomic<bool> talking{false};
-std::string receivedProof;
+sky::PeerSessions peerSessions;
 
 struct Link {
     uint64 handler = 0;
@@ -48,6 +52,9 @@ struct Link {
     std::string server;
     std::string serverUid;
     std::string nickname;
+    uint64 channel = 0;
+    std::string channelPassword;
+    std::string marker;
 };
 std::optional<Link> queued;
 
@@ -134,48 +141,17 @@ bool interrupted(std::stop_token stop, const Link& link) {
     return stop.stop_requested() || revision.load() != link.revision || !link.transport->connected();
 }
 
-uint64 authenticate(const Identity& identity, const Link& link, std::stop_token stop) {
-    {
-        std::lock_guard lock(control);
-        receivedProof.clear();
-    }
-    auto body = identity.fields();
-    body["action"] = "pair";
-    auto reply = link.transport->post(std::move(body));
-    if (interrupted(stop, link)) return 0;
-    if (reply.value("status", 0) != 200) {
-        print("Pairing failed (" + reply.value("error", std::string("connection_error")) + ").");
-        return 0;
-    }
-    std::string proof;
-    {
-        std::unique_lock lock(control);
-        wake.wait_for(lock, 2s, [&] { return !receivedProof.empty() || interrupted(stop, link); });
-        proof = std::move(receivedProof);
-    }
-    if (proof.empty() || interrupted(stop, link)) {
-        if (!interrupted(stop, link)) print("TeamSpeak did not deliver the private pairing message.");
-        return 0;
-    }
-    reply = link.transport->post({ {"action", "prove"}, {"proof", proof} });
-    if (interrupted(stop, link)) return 0;
-    if (reply.value("status", 0) != 200) {
-        print("Pairing failed (" + reply.value("error", std::string("connection_error")) + ").");
-        return 0;
-    }
-    return reply.at("channel").get<uint64>();
-}
-
 class Audio {
 public:
-    Audio(uint64 handler, uint64 previousChannel, bool ownsConnection)
-        : handler_(handler), previousChannel_(previousChannel), ownsConnection_(ownsConnection) {
+    Audio(uint64 handler, uint64 previousChannel, uint64 channel, bool ownsConnection)
+        : handler_(handler), previousChannel_(previousChannel), ownsConnection_(ownsConnection), channel_(channel) {
         talking = false;
         managedHandler = handler_;
     }
 
     ~Audio() {
         reset();
+        peerSessions.clear();
         auto identity = identify(handler_);
         if (!ownsConnection_ && identity && channel_ && identity->channel == channel_ && previousChannel_ != channel_) {
             ts3.requestClientMove(handler_, identity->id, previousChannel_, "", nullptr);
@@ -197,25 +173,21 @@ public:
         targets_.clear();
     }
 
-    void setChannel(uint64 channel) {
-        channel_ = channel;
-    }
-
     void apply(const Json& frame, const Identity& identity) {
         auto routes = std::make_shared<Mixes>();
         std::vector<anyID> targets;
         if (frame.is_object()) {
             for (const auto& peer : frame.at("targets")) {
                 auto id = peer.at(0).get<anyID>();
-                if (id != identity.id && peerUid(handler_, id) == peer.at(1).get<std::string>()) targets.push_back(id);
+                if (id != identity.id && validPeer(id, peer)) targets.push_back(id);
             }
             for (const auto& entry : frame.at("mix")) {
                 auto id = entry.at(0).get<anyID>();
-                if (id == identity.id || peerUid(handler_, id) != entry.at(1).get<std::string>()) continue;
+                if (id == identity.id || !validPeer(id, entry)) continue;
                 routes->emplace(id, Mix{
-                    std::clamp(entry.at(2).get<float>(), 0.0f, 1.0f),
-                    std::clamp(entry.at(3).get<float>(), -1.0f, 1.0f),
-                    entry.at(4).get<int>()
+                    std::clamp(entry.at(3).get<float>(), 0.0f, 1.0f),
+                    std::clamp(entry.at(4).get<float>(), -1.0f, 1.0f),
+                    entry.at(5).get<int>()
                 });
             }
         }
@@ -251,6 +223,15 @@ public:
     }
 
 private:
+    bool validPeer(anyID id, const Json& route) const {
+        const auto& uid = route.at(1).get_ref<const std::string&>();
+        const auto& marker = route.at(2).get_ref<const std::string&>();
+        uint64 channel = 0;
+        return peerSessions.matches(id, uid, marker)
+            && ts3.getChannelOfClient(handler_, id, &channel) == ERROR_ok && channel == channel_
+            && peerUid(handler_, id) == uid;
+    }
+
     void releaseRadioInput() {
         if (openedForRadio_ && setInput(handler_, INPUT_DEACTIVATED)) openedForRadio_ = false;
     }
@@ -258,7 +239,7 @@ private:
     uint64 handler_;
     uint64 previousChannel_;
     bool ownsConnection_;
-    uint64 channel_ = 0;
+    uint64 channel_;
     bool openedForRadio_ = false;
     std::vector<anyID> targets_;
 };
@@ -278,59 +259,83 @@ uint64 findConnectedServer(const std::string& serverUid) {
     return result;
 }
 
+void waitForLink(const Link& link, std::stop_token stop, std::chrono::milliseconds duration) {
+    std::unique_lock lock(control);
+    wake.wait_for(lock, duration, [&] { return interrupted(stop, link); });
+}
+
 void runLink(Link link, std::stop_token stop) {
     link.handler = findConnectedServer(link.serverUid);
-    bool ownsConnection = false;
-    if (!link.handler) {
+    if (!link.handler && link.server.empty()) {
+        print("Waiting for the configured TeamSpeak server.");
+        while (!link.handler && !interrupted(stop, link)) {
+            waitForLink(link, stop, 500ms);
+            link.handler = findConnectedServer(link.serverUid);
+        }
+    }
+    if (interrupted(stop, link)) return;
+
+    const bool ownsConnection = !link.handler;
+    if (ownsConnection) {
         const auto result = ts3.guiConnect(PLUGIN_CONNECT_TAB_NEW_IF_CURRENT_CONNECTED, "Sky Voice",
             link.server.c_str(), "", link.nickname.c_str(), "", "", "", "", "", "", "", "", "", &link.handler);
         if (result != ERROR_ok || !link.handler) {
             print("Could not open the TeamSpeak server configured by FiveM.");
             return;
         }
-        ownsConnection = true;
     }
 
     auto initial = identify(link.handler);
     const auto deadline = nowMs() + 10'000;
     while (!initial && !interrupted(stop, link) && nowMs() < deadline) {
-        std::unique_lock lock(control);
-        wake.wait_for(lock, 150ms, [&] { return interrupted(stop, link); });
-        lock.unlock();
+        waitForLink(link, stop, 150ms);
         initial = identify(link.handler);
     }
     if (interrupted(stop, link) || !initial || initial->server != link.serverUid) {
         if (ownsConnection) ts3.stopConnection(link.handler, "");
-        if (!interrupted(stop, link)) print("Could not verify the configured TeamSpeak server.");
+        if (!interrupted(stop, link)) print("Could not verify the configured TeamSpeak server UID.");
         return;
     }
 
-    Audio audio(link.handler, initial->channel, ownsConnection);
+    Audio audio(link.handler, initial->channel, link.channel, ownsConnection);
     anyID pairedId = 0;
-    uint64 channel = 0;
+    unsigned pairedChannelRevision = 0;
     int frameRevision = -1;
-    auto lastSuccess = nowMs();
-    bool reportedLoss = false;
+    auto lastInChannel = nowMs();
+    int64_t nextMove = 0;
     while (!interrupted(stop, link)) {
-        auto identity = identify(link.handler);
-        if (identity && identity->server != initial->server) break;
+        const auto identity = identify(link.handler);
+        if (identity && identity->server != link.serverUid) break;
         try {
-            if (identity && pairedId != identity->id) {
-                channel = authenticate(*identity, link, stop);
-                if (!channel) break;
-                pairedId = identity->id;
-                audio.setChannel(channel);
-                audio.reset();
-                frameRevision = -1;
-                print("Linked to FiveM voice.");
-                identity = identify(link.handler);
-            }
-            if (identity && identity->id == pairedId && identity->channel == channel) {
-                auto poll = identity->fields();
-                poll["action"] = "poll";
-                poll["revision"] = frameRevision;
-                poll["status"] = { talking.load(), microphoneEnabled(link.handler),
-                                    selfInt(link.handler, CLIENT_OUTPUT_MUTED, 1) == 0 };
+            if (identity && identity->channel == link.channel) {
+                lastInChannel = nowMs();
+                nextMove = 0;
+                const auto enteredChannel = channelRevision.load();
+                if (pairedId != identity->id || pairedChannelRevision != enteredChannel) {
+                    audio.reset();
+                    if (!peerSessions.begin(ts3, link.handler, identity->id, link.channel, link.marker)) {
+                        print("Could not start the TeamSpeak plugin session.");
+                        break;
+                    }
+                    auto registration = identity->fields();
+                    registration["action"] = "link";
+                    const auto reply = link.transport->post(std::move(registration));
+                    if (interrupted(stop, link)) break;
+                    if (reply.value("status", 0) != 200) {
+                        print("Voice connection failed (" + reply.value("error", std::string("connection_error")) + ").");
+                        break;
+                    }
+                    pairedId = identity->id;
+                    pairedChannelRevision = enteredChannel;
+                    frameRevision = -1;
+                    print("Linked to FiveM voice.");
+                }
+
+                auto poll = Json{
+                    {"action", "poll"}, {"revision", frameRevision},
+                    {"status", {talking.load(), microphoneEnabled(link.handler),
+                                selfInt(link.handler, CLIENT_OUTPUT_MUTED, 1) == 0}}
+                };
                 auto response = link.transport->post(std::move(poll));
                 if (interrupted(stop, link)) break;
                 if (response.value("status", 0) != 200) {
@@ -338,30 +343,44 @@ void runLink(Link link, std::stop_token stop) {
                     break;
                 }
                 const auto current = identify(link.handler);
-                if (!current || current->id != pairedId || current->channel != channel || current->server != initial->server) {
-                    audio.reset();
+                if (current && pairedChannelRevision == channelRevision.load()
+                    && current->id == pairedId && current->channel == link.channel
+                    && current->server == link.serverUid) {
+                    frameRevision = response.at("revision").get<int>();
+                    audio.apply(response.at("frame"), *current);
                     continue;
                 }
-                frameRevision = response.at("revision").get<int>();
-                audio.apply(response.at("frame"), *current);
-                lastSuccess = nowMs();
-                if (reportedLoss) print("Voice connection restored.");
-                reportedLoss = false;
+                audio.reset();
                 continue;
             }
-        } catch (const std::exception& error) {
-            if (!pairedId) throw;
-            if (!reportedLoss) print(error.what());
-            reportedLoss = true;
-        }
 
-        audio.reset();
-        if (nowMs() - lastSuccess > 25'000) {
-            print("Voice connection lost. Reconnecting.");
+            if (pairedId) {
+                audio.reset();
+                peerSessions.clear();
+                link.transport->post({ {"action", "leave"} });
+                pairedId = 0;
+                if (interrupted(stop, link)) break;
+            }
+            const auto now = nowMs();
+            if (now - lastInChannel > 12'000) {
+                print("Could not join the gameplay channel. Check its ID, password and join permissions.");
+                break;
+            }
+            if (identity && now >= nextMove) {
+                nextMove = now + 4'000;
+                const auto result = ts3.requestClientMove(link.handler, identity->id, link.channel,
+                                                           link.channelPassword.c_str(), nullptr);
+                if (result != ERROR_ok) {
+                    print("TeamSpeak could not request the gameplay channel.");
+                    break;
+                }
+            }
+        } catch (const std::exception& error) {
+            closeAudio();
+            print(error.what());
             break;
         }
-        std::unique_lock lock(control);
-        wake.wait_for(lock, 400ms, [&] { return interrupted(stop, link); });
+        waitForLink(link, stop, 200ms);
     }
 }
 
@@ -385,8 +404,9 @@ void run(std::stop_token stop) {
 }
 
 bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>& transport) {
-    if (!message.is_object()) return false;
-    for (const auto* key : { "server", "serverUid", "nickname" }) {
+    if (!message.is_object() || !message.contains("version") || message["version"] != sky::protocolVersion
+        || !message.contains("channel") || !message["channel"].is_number_unsigned()) return false;
+    for (const auto* key : { "server", "serverUid", "channelPassword", "marker", "nickname" }) {
         if (!message.contains(key) || !message.at(key).is_string()) return false;
     }
 
@@ -395,8 +415,11 @@ bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>&
     link.server = message.at("server").get<std::string>();
     link.serverUid = message.at("serverUid").get<std::string>();
     link.nickname = message.at("nickname").get<std::string>();
-    if (link.server.empty() || link.server.size() > 253 || link.serverUid.empty() || link.serverUid.size() > 64
-        || link.nickname.empty() || link.nickname.size() > 120) return false;
+    link.channel = message.at("channel").get<uint64>();
+    link.channelPassword = message.at("channelPassword").get<std::string>();
+    link.marker = message.at("marker").get<std::string>();
+    if (link.server.size() > 253 || link.serverUid.empty() || link.serverUid.size() > 64 || !link.channel
+        || !sky::PeerSessions::validMarker(link.marker) || link.nickname.empty() || link.nickname.size() > 120) return false;
 
     std::lock_guard lock(control);
     link.revision = ++revision;
@@ -444,6 +467,26 @@ SKY_EXPORT int ts3plugin_apiVersion() { return 26; }
 SKY_EXPORT const char* ts3plugin_author() { return "Sky Systems"; }
 SKY_EXPORT const char* ts3plugin_description() { return "Voice chat for FiveM."; }
 
+SKY_EXPORT const char* ts3plugin_infoTitle() { return "Sky Voice"; }
+
+SKY_EXPORT void ts3plugin_infoData(uint64 handler, uint64 id, PluginItemType type, char** data) {
+    *data = nullptr;
+    std::string value;
+    if (type == PLUGIN_SERVER) {
+        char* uid = nullptr;
+        if (ts3.getServerVariableAsString(handler, VIRTUALSERVER_UNIQUE_IDENTIFIER, &uid) != ERROR_ok) return;
+        value = "Server UID " + takeString(uid);
+    } else if (type == PLUGIN_CHANNEL) {
+        value = "Channel ID " + std::to_string(id);
+    } else {
+        return;
+    }
+    *data = static_cast<char*>(std::malloc(value.size() + 1));
+    if (*data) std::memcpy(*data, value.c_str(), value.size() + 1);
+}
+
+SKY_EXPORT void ts3plugin_freeMemory(void* data) { std::free(data); }
+
 SKY_EXPORT void ts3plugin_setFunctionPointers(const TS3Functions functions) {
     ts3 = functions;
 }
@@ -467,21 +510,20 @@ SKY_EXPORT void ts3plugin_shutdown() {
     if (worker.joinable()) worker.join();
 }
 
-SKY_EXPORT int ts3plugin_onTextMessageEvent(uint64 handler, anyID mode, anyID, anyID, const char*, const char*,
-                                           const char* message, int) {
-    const std::string_view prefix = "skyvoice-proof:";
-    std::string_view text(message ? message : "");
-    if (handler != managedHandler.load() || mode != TextMessageTarget_CLIENT || !text.starts_with(prefix)
-        || text.size() != prefix.size() + 32) return 0;
-    std::lock_guard lock(control);
-    receivedProof.assign(text.substr(prefix.size()));
-    wake.notify_all();
-    return 1;
+SKY_EXPORT void ts3plugin_registerPluginID(const char* id) {
+    peerSessions.registerPlugin(id);
+}
+
+SKY_EXPORT void ts3plugin_onPluginCommandEvent(uint64 handler, const char*, const char* message, anyID client,
+                                               const char*, const char* uid) {
+    if (handler == managedHandler.load() && uid && message) peerSessions.receive(ts3, handler, client, uid, message);
 }
 
 SKY_EXPORT void ts3plugin_onConnectStatusChangeEvent(uint64 handler, int status, unsigned int) {
     if (handler == managedHandler.load() && status == STATUS_DISCONNECTED) {
+        ++channelRevision;
         closeAudio();
+        peerSessions.clear();
         talking = false;
     }
 }
@@ -490,7 +532,18 @@ SKY_EXPORT void ts3plugin_onClientMoveEvent(uint64 handler, anyID client, uint64
                                            int, const char*) {
     if (handler != managedHandler.load()) return;
     anyID own = 0;
-    if (ts3.getClientID(handler, &own) == ERROR_ok && own == client) closeAudio();
+    if (ts3.getClientID(handler, &own) == ERROR_ok && own == client) {
+        ++channelRevision;
+        closeAudio();
+        peerSessions.clear();
+    } else {
+        peerSessions.remove(handler, client);
+    }
+}
+
+SKY_EXPORT void ts3plugin_onClientMoveMovedEvent(uint64 handler, anyID client, uint64 oldChannel, uint64 newChannel,
+                                                int visibility, anyID, const char*, const char*, const char* message) {
+    ts3plugin_onClientMoveEvent(handler, client, oldChannel, newChannel, visibility, message);
 }
 
 SKY_EXPORT void ts3plugin_onTalkStatusChangeEvent(uint64 handler, int status, int, anyID client) {

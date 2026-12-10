@@ -13,6 +13,7 @@
 
 namespace sky {
 using Json = nlohmann::json;
+constexpr unsigned protocolVersion = 2;
 
 class Transport {
 public:
@@ -28,7 +29,7 @@ public:
         std::unique_lock lock(mutex_);
         if (!connected_) return Json::object();
         response_ = Json{};
-        body["version"] = 1;
+        body["version"] = protocolVersion;
         request_ = Json{{"id", ++id_}, {"body", std::move(body)}}.dump();
 
         if (!changed_.wait_for(lock, std::chrono::seconds(6), [&] { return response_.is_object() || !connected_; })) {

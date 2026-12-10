@@ -27,18 +27,12 @@ The server selects proximity, radio and phone recipients using player positions,
 
 ## Server setup
 
-1. Use a FiveM artifact with server-side Node.js 22 and OneSync. Stop other voice resources in this server profile.
-2. Create a dedicated channel in TeamSpeak, for example **Ingame**. In an authenticated ServerQuery session, run `use sid=1` for virtual server 1, then `channellist`. Copy the `cid` beside the gameplay channel. Set a channel password in TeamSpeak if you want to restrict manual joins.
-3. In `sky_voice/config/config.lua`, set `Config.Provider = "teamspeak"`. In `sky_voice/config/teamspeak.lua`, set [`ServerAddress` and `ChannelId`](../sky_voice/config/teamspeak.lua).
-   - `ServerAddress` is what players enter in the TeamSpeak Connect dialog, for example `"ts.example.com"`. Include a custom voice port if needed, for example `"ts.example.com:9988"`.
-   - `ChannelId` is the numeric `cid` from step 2, for example `42`.
-4. Enable WebQuery for the same TeamSpeak virtual server. Create a key with management scope using an authenticated ServerQuery account that can run `serverinfo`, `clientinfo`, `sendtextmessage`, and `clientmove`. Sky Voice uses that account to verify each player's TeamSpeak identity and move them into the gameplay channel. [TeamSpeak WebQuery setup](https://community.teamspeak.com/t/webquery-discussion-help-3-12-0-onwards/7184)
-5. Add the settings below to `server.cfg` before `ensure sky_voice`. `sky_voice_ts3_virtual_server` is the TeamSpeak virtual server ID (`sid`). Set `sky_voice_ts3_channel_password` only for a password-protected gameplay channel. Use server-only `set` for the password and WebQuery key.
+1. Install the matching `sky_voice.ts3_plugin` on Windows and connect to your TS3 server. Select the server and copy the **Server UID** from the **Sky Voice** row in its info pane. Select your gameplay channel and copy its **Channel ID** from the same row.
+2. Install `sky_voice` on a FiveM server with OneSync and server-side Node.js 22. In `sky_voice/config/config.lua`, set `Config.Provider = "teamspeak"`. Stop other voice resources in that server profile.
+3. In [`sky_voice/config/teamspeak.lua`](../sky_voice/config/teamspeak.lua), set `ServerUid` and `ChannelId` to the values from step 1. Set `ServerAddress` to the address players enter in TeamSpeak, for example `"ts.example.com:9988"`, if the plugin should open the server automatically. Leave it empty to use a TeamSpeak tab the player opens themselves.
+4. If the **channel** has a password, set `sky_voice_ts3_channel_password` in `server.cfg` before `ensure sky_voice`. The resource sends it to the player's plugin to enter the channel. The TeamSpeak server handles the channel permissions and password check.
 
 ```cfg
-set sky_voice_ts3_query_url "http://127.0.0.1:10080"
-set sky_voice_ts3_query_key "YOUR_WEBQUERY_KEY"
-set sky_voice_ts3_virtual_server 1
 # Optional gameplay channel password
 # set sky_voice_ts3_channel_password "YOUR_CHANNEL_PASSWORD"
 
@@ -49,12 +43,14 @@ setr sv_mumble false
 ensure sky_voice
 ```
 
-Use an HTTPS WebQuery origin if TeamSpeak runs on a separate host. The address above is for WebQuery, while `ServerAddress` in the voice config is for the players' TeamSpeak connection. In the Enhanced TeamSpeak profile, leave `voice_internal` and `voice_external_connect` out of `server.cfg`. In the Legacy TeamSpeak profile, the resource disconnects the local Mumble client. To return to native voice, restore the [edition-specific settings](../README.md#installation), set `Config.Provider = "native"`, and restart the server.
+In the Enhanced TeamSpeak profile, leave `voice_internal` and `voice_external_connect` out of `server.cfg`. In the Legacy TeamSpeak profile, the resource disconnects the local Mumble client. To use FiveM's native provider, restore the [edition-specific settings](../README.md#installation) and set `Config.Provider = "native"`.
+
+FiveM calculates which players can hear each other. Before whispering, each plugin matches the TeamSpeak peer to the active FiveM session using a session marker exchanged through TeamSpeak plugin messages.
 
 ## Player setup
 
-1. Install `sky_voice.ts3_plugin` and open TeamSpeak 3 for Windows (3.6.0 or later). Enable the Sky Voice addon if needed.
-2. Join the FiveM server. The plugin reuses a connection to the configured TeamSpeak virtual server or opens one automatically. If the **TeamSpeak server itself** requires a login password, connect from the TeamSpeak client first. FiveM handles the gameplay **channel** password on the server.
+1. Install `sky_voice.ts3_plugin` and open TeamSpeak 3 for Windows (3.6.0 or later). Enable the Sky Voice addon if needed. Update the plugin and the FiveM resource together.
+2. Join the FiveM server. The plugin joins the gameplay channel on the matching TeamSpeak tab automatically. If your server did not set `ServerAddress` or the **TeamSpeak server itself** requires a login password, connect to it in TeamSpeak first.
 3. Open `/voice_settings` to change the speaking range, playback and HUD. The HUD shows the TeamSpeak connection status.
 
 ## Controls
@@ -80,7 +76,7 @@ if not ok then print(reason) end
 
 ## TeamSpeak-only API
 
-Check `getVoiceState().backend` on the client or `getPlayerVoiceState(playerId).backend` on the server before calling the TeamSpeak-only getters. The connection and status events below are local events. The status values describe the paired client's reported audio state.
+Check `getVoiceState().backend` on the client or `getPlayerVoiceState(playerId).backend` on the server before calling the TeamSpeak-only getters. The connection and status events below are local events. The status values describe the connected client's reported audio state.
 
 ### Client events
 
@@ -119,7 +115,7 @@ local current = exports.sky_voice:getPlayerTeamSpeakState(playerId)
 print(current.connected, current.output_enabled)
 ```
 
-`connectionChanged` also fires when a linked player disconnects. Use `connected` for connection UI and the existing server-owned call/radio APIs for permission decisions. TeamSpeak pairing and WebQuery credentials are internal.
+`connectionChanged` also fires when a linked player disconnects. Use `connected` for connection UI and the existing server-owned call/radio APIs for permission decisions.
 
 ## SaltyChat integrations
 
