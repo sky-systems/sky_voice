@@ -26,12 +26,19 @@ local function stop_animation()
     RemoveAnimDict(animation.dict)
 end
 
+local function set_teamspeak_radio_held(active)
+    if Config.Provider == "teamspeak" then
+        SendNUIMessage({ action = "sky_voice:teamspeak:radioHeld", active = active })
+    end
+end
+
 function VoiceClient.ReleaseRadio()
     if not held then return end
     local slot = active_slot
     held = false
     active_channel = nil
     active_slot = nil
+    set_teamspeak_radio_held(false)
     TriggerServerEvent("sky_voice:ptt", false, slot)
     report_activity(false)
 end
@@ -51,24 +58,29 @@ local function start_radio(slot)
     held = true
     active_slot = slot
     active_channel = state[slot]
+    set_teamspeak_radio_held(true)
     TriggerServerEvent("sky_voice:ptt", true, slot)
 end
 
-local radio_command = "+" .. Config.Commands.Radio
-RegisterCommand(radio_command, function() start_radio("radio") end, false)
-RegisterCommand("-" .. Config.Commands.Radio, function()
-    if active_slot == "radio" then VoiceClient.ReleaseRadio() end
-end, false)
-RegisterKeyMapping(radio_command, VoiceText.push_to_talk, "keyboard", GetConvar("voice_defaultRadio", Config.radio_key))
-
-if Config.Provider == "teamspeak" then
-    local name = Config.Commands.TeamSpeakSecondaryRadio
-    RegisterCommand("+" .. name, function() start_radio("secondary_radio") end, false)
-    RegisterCommand("-" .. name, function()
-        if active_slot == "secondary_radio" then VoiceClient.ReleaseRadio() end
+local function bind_radio(slot, command, key, label)
+    local press = "+" .. command
+    RegisterCommand(press, function() start_radio(slot) end, false)
+    RegisterCommand("-" .. command, function()
+        if active_slot == slot then VoiceClient.ReleaseRadio() end
     end, false)
-    RegisterKeyMapping("+" .. name, "Voice · " .. VoiceText.secondary_radio .. " (" .. VoiceText.voice_ptt .. ")",
-        "keyboard", Config.TeamSpeak.SecondaryRadioKey)
+    RegisterKeyMapping(press, ("Voice · %s (%s)"):format(label, VoiceText.voice_ptt), "keyboard", key)
+    return press
+end
+
+local controls = Config.Provider == "teamspeak" and Config.TeamSpeak.Controls
+local primary = controls and controls.PrimaryRadio
+local primary_command = primary and primary.Command or Config.Commands.Radio
+local primary_key = primary and primary.Key or Config.radio_key
+local radio_command = bind_radio("radio", primary_command, GetConvar("voice_defaultRadio", primary_key), VoiceText.primary_radio)
+
+if controls then
+    local secondary = controls.SecondaryRadio
+    bind_radio("secondary_radio", secondary.Command, secondary.Key, VoiceText.secondary_radio)
 end
 
 local function transmitting(state)

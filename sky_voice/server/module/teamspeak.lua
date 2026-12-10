@@ -3,7 +3,6 @@ if not VoiceServer.teamspeak or VoiceServer.StartupError() then
     return
 end
 
-local resource = GetCurrentResourceName()
 local config = Config.TeamSpeak
 local bridge_ready = false
 local serial = 0
@@ -17,7 +16,6 @@ local function set_session(player, id)
     if player.teamspeak_id == id then return end
     if player.teamspeak_id then clients[player.teamspeak_id] = nil end
     player.teamspeak_id = id
-    player.teamspeak_talk = false
     if id then
         clients[id] = player
     else
@@ -34,35 +32,46 @@ VoiceTeamSpeak = {}
 
 function VoiceTeamSpeak.Remove(player)
     set_session(player)
-    if player.teamspeak_lease then TriggerEvent("sky_voice:ts3:drop", player.source, player.teamspeak_lease) end
+    local bridge = player.teamspeak_bridge
+    if not bridge then return end
+    player.teamspeak_bridge = nil
+    TriggerEvent("sky_voice:ts3:close", player.source, bridge.lease)
 end
 
-RegisterNetEvent("sky_voice:teamspeak:connect", function()
-    if not bridge_ready then return end
+RegisterNetEvent("sky_voice:teamspeak:connect", function(connection)
+    if not bridge_ready or type(connection) ~= "number" or not math.tointeger(connection)
+        or connection < 1 or connection > 9007199254740991 then return end
     local src = VoiceServer.ConnectedPlayer(source)
     local player = src and VoiceServer.players[src]
-    if not player or player.teamspeak_id then return end
+    if not player then return end
     local now = GetGameTimer()
-    if player.teamspeak_link_at and now - player.teamspeak_link_at < 5000 then return end
+    if player.teamspeak_link_at and now - player.teamspeak_link_at < 2500 then return end
     player.teamspeak_link_at = now
-    if not player.teamspeak_lease then
-        serial = serial + 1
-        player.teamspeak_lease = serial
-    end
-    TriggerEvent("sky_voice:ts3:issue", src, player.teamspeak_lease)
+    VoiceTeamSpeak.Remove(player)
+    serial = serial + 1
+    player.teamspeak_bridge = { connection = connection, lease = serial, window = now, requests = 0 }
+    TriggerEvent("sky_voice:ts3:open", src, serial)
 end)
 
-RegisterNetEvent("sky_voice:teamspeak:talk", function(active)
+RegisterNetEvent("sky_voice:teamspeak:request", function(connection, request)
     local player = VoiceServer.players[tonumber(source)]
-    if not player or not player.teamspeak_id or type(active) ~= "boolean" then return end
-    if active and not player.muted then
-        local now = GetGameTimer()
-        if player.teamspeak_ptt_at and now - player.teamspeak_ptt_at < 80 then return end
-        player.teamspeak_ptt_at = now
-        player.teamspeak_talk = true
-    else
-        player.teamspeak_talk = false
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.connection ~= connection or bridge.pending
+        or type(request) ~= "string" or #request > 2048 then return end
+    local now = GetGameTimer()
+    if now - bridge.window >= 1000 then
+        bridge.window, bridge.requests = now, 0
     end
+    if bridge.requests >= 32 then return end
+    bridge.requests = bridge.requests + 1
+    bridge.pending = true
+    TriggerEvent("sky_voice:ts3:request", player.source, bridge.lease, request)
+end)
+
+RegisterNetEvent("sky_voice:teamspeak:disconnect", function(connection)
+    local player = VoiceServer.players[tonumber(source)]
+    local bridge = player and player.teamspeak_bridge
+    if bridge and bridge.connection == connection then VoiceTeamSpeak.Remove(player) end
 end)
 
 local allowed_pans = { left = -1, center = 0, right = 1 }
@@ -77,9 +86,6 @@ RegisterNetEvent("sky_voice:teamspeak:playback", function(value)
     local now = GetGameTimer()
     if player.teamspeak_audio_at and now - player.teamspeak_audio_at < 75 then return end
     player.teamspeak_audio_at = now
-    if config.AllowPlayerVoiceActivation ~= false and type(value.voice_activation) == "boolean" then
-        player.teamspeak_voice_activation = value.voice_activation
-    end
     player.teamspeak_audio = {
         radio = volume(value.radio, 0.6),
         secondary_radio = volume(value.secondary_radio, 0.6),
@@ -93,34 +99,45 @@ AddEventHandler("sky_voice:ts3:available", function(ready)
     bridge_ready = ready == true
 end)
 
-AddEventHandler("sky_voice:ts3:linkCode", function(src, lease, code, server_uid)
+AddEventHandler("sky_voice:ts3:opened", function(src, lease, server_uid)
     local player = VoiceServer.players[src]
-    if not player or player.teamspeak_lease ~= lease or player.teamspeak_id then return end
-    local name = GetPlayerName(src):gsub("%c", "")
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.lease ~= lease then return end
+    local name = (GetPlayerName(src) or ""):gsub("%c", "")
     local length = utf8.len(name)
     if not length or length < 3 or length > 24 then name = "Player " .. src end
-    TriggerClientEvent("sky_voice:teamspeak:bootstrap", src, {
-        endpoint = config.Endpoint, server = config.ServerAddress,
-        serverUid = server_uid, ticket = code, nickname = name
+    TriggerClientEvent("sky_voice:teamspeak:bootstrap", src, bridge.connection, {
+        server = config.ServerAddress, serverUid = server_uid, nickname = name
     })
+end)
+
+AddEventHandler("sky_voice:ts3:reply", function(src, lease, payload)
+    local player = VoiceServer.players[src]
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.lease ~= lease or not bridge.pending then return end
+    bridge.pending = nil
+    TriggerClientEvent("sky_voice:teamspeak:reply", src, bridge.connection, payload)
 end)
 
 AddEventHandler("sky_voice:ts3:linked", function(src, lease, id)
     local player = VoiceServer.players[src]
-    if not player or player.teamspeak_lease ~= lease then return end
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.lease ~= lease then return end
     if clients[id] and clients[id] ~= player then return end
     set_session(player, id)
 end)
 
 AddEventHandler("sky_voice:ts3:unlinked", function(src, lease, id)
     local player = VoiceServer.players[src]
-    if not player or player.teamspeak_lease ~= lease or player.teamspeak_id ~= id then return end
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.lease ~= lease or player.teamspeak_id ~= id then return end
     set_session(player)
 end)
 
 AddEventHandler("sky_voice:ts3:status", function(src, lease, id, talking, mic, sound)
     local player = VoiceServer.players[src]
-    if not player or player.teamspeak_lease ~= lease or player.teamspeak_id ~= id then return end
+    local bridge = player and player.teamspeak_bridge
+    if not bridge or bridge.lease ~= lease or player.teamspeak_id ~= id then return end
     player.teamspeak_status = { talking = talking, microphone_enabled = mic, output_enabled = sound }
     TriggerClientEvent("sky_voice:teamspeak:status", src, talking, mic, sound)
     TriggerEvent("sky_voice:teamspeak:playerStatusChanged", src, player.teamspeak_status)
@@ -326,11 +343,9 @@ local function update()
             TriggerClientEvent("sky_voice:teamspeak:radioActivity", src,
                 entry.radio_receiving == true, entry.secondary_radio_receiving == true)
         end
-        local activation = player.teamspeak_voice_activation
-        if activation == nil then activation = config.VoiceActivation == true end
         frames[#frames + 1] = {
-            src, player.teamspeak_lease, entry.id, entry.targets, incoming,
-            player.transmitting or player.secondary_transmitting == true or player.teamspeak_talk == true, activation
+            src, player.teamspeak_bridge.lease, entry.id, entry.targets, incoming,
+            not player.muted and (player.transmitting or player.secondary_transmitting == true)
         }
     end
     TriggerEvent("sky_voice:ts3:frames", frames)
@@ -338,7 +353,7 @@ end
 
 CreateThread(function()
     Wait(0)
-    TriggerEvent("sky_voice:ts3:boot", config.Endpoint, config.ServerAddress, config.ChannelId, config.VoiceActivation == true)
+    TriggerEvent("sky_voice:ts3:boot", config.ServerAddress, config.ChannelId)
     while true do
         if next(clients) then
             update()

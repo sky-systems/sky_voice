@@ -173,7 +173,7 @@ AddEventHandler("SaltyChat_RadioTrafficStateChanged", function(primaryReceive, p
 end)
 ```
 
-Channels are reported as strings or `nil` after leaving. Secondary transmission is supported in [TeamSpeak mode](teamspeak/README.md).
+Channels are reported as strings or `nil` after leaving. Secondary transmission is supported in [TeamSpeak mode](teamspeak_plugin/README.md).
 
 ### SaltyChat-style client reads
 
@@ -186,4 +186,4 @@ local volume = exports.sky_voice:GetRadioVolume()
 local micClicks = exports.sky_voice:GetMicClick()
 ```
 
-`GetRadioVolume()` returns a value from `0.0` to `1.0`. For channel assignment, calls and microphone stations, use the [Sky Voice API](README.md#sky-voice-api). For direct connection/status events, see the [TeamSpeak-only API](teamspeak/README.md#teamspeak-only-api).
+`GetRadioVolume()` returns a value from `0.0` to `1.0`. For channel assignment, calls and microphone stations, use the [Sky Voice API](README.md#sky-voice-api). For direct connection/status events, see the [TeamSpeak-only API](teamspeak_plugin/README.md#teamspeak-only-api).

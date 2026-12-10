@@ -35,9 +35,9 @@ Configure speaking ranges in-game, listen on a second radio channel and set up f
 
 ## Installation
 
-1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and place the folder containing `fxmanifest.lua` in your server's resources as `sky_voice`. Both archives include the UI.
+1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and copy its inner `sky_voice` folder into your FiveM resources. Both archives include the UI.
 2. Enable OneSync and disable other voice managers, including built-in voice in resources such as vMenu. If you're replacing pma-voice, move its original folder outside the active resources directory and remove its startup entry.
-3. Add the native block for your edition to `server.cfg`. To pilot the optional provider, follow the [TeamSpeak 3 setup](teamspeak/README.md).
+3. Add the native block for your edition to `server.cfg`. To pilot the optional provider, follow the [TeamSpeak 3 setup](teamspeak_plugin/README.md).
 
 ### Enhanced
 
@@ -68,13 +68,13 @@ When updating a running server, run `refresh` before restarting `sky_voice` so c
 | Open or close Voice Settings | `Settings` | `voice_settings` | — |
 | Open Voice Management | `Admin` | `voice_admin` | `sky_voice.admin` |
 | Cycle speaking range | `Cycle` | `voice_cycle` | **F11** |
-| Radio push-to-talk | `Radio` | `+voice_radio` / `-voice_radio` | **Left Alt** |
+| Primary radio push-to-talk | `Radio` | `+voice_radio` / `-voice_radio` | **Left Alt** |
 | Set radio and call playback volume on Legacy | `Volume` | `voice_volume <percent>` | — |
 | Set microphone audio intent on Legacy | `Intent` | `voice_intent speech` or `voice_intent music` | — |
 | Toggle a server mute | `Mute` | `voice_mute <serverId> [seconds] [reason...]` | Server console or authorized player |
 | Place or remove a temporary microphone | `Microphone` | `voice_microphone place [profile]` or `voice_microphone remove` | `sky_voice.admin` |
 
-Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. Both bindings have a **Voice** prefix in FiveM's key bindings. If you rename a command with a custom key binding, bind the new action in FiveM. [Command configuration](config/config.lua)
+Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. Both bindings have a **Voice** prefix in FiveM's key bindings. If you rename a command with a custom key binding, bind the new action in FiveM. [Shared commands](sky_voice/config/config.lua) · [TeamSpeak controls](teamspeak_plugin/README.md#controls)
 
 `/voice_mute 42 300 Repeated microphone spam` mutes player 42 for five minutes. The mute notice shows the duration and reason. Omit the seconds to use the 15-minute default, or use `0` for an indefinite mute. Run `/voice_mute 42` again to unmute the player.
 
@@ -109,7 +109,7 @@ Server-side radio assignments can use your script's own authorization. To allow 
 
 ### Configuration
 
-Edit the defaults in [config/config.lua](config/config.lua). When in-game editing is enabled, a saved server profile takes precedence for the presets and default selection. A saved public radio limit takes precedence over the file default in both modes. The admin API can replace that value when profile editing is enabled.
+Edit the defaults in [config/config.lua](sky_voice/config/config.lua). When in-game editing is enabled, a saved server profile takes precedence for the presets and default selection. A saved public radio limit takes precedence over the file default in both modes. The admin API can replace that value when profile editing is enabled.
 
 | Option | Default | Use |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Set client convars in `server.cfg` before `ensure sky_voice`.
 
 | Replicated convar | Use |
 | --- | --- |
-| `setr sky_voice_locale de` | Set the language of Voice Settings, HUD notices, and command suggestions. The default is `en`. [Translations](config/locales) |
+| `setr sky_voice_locale de` | Set the language of Voice Settings, HUD notices, and command suggestions. The default is `en`. [Translations](sky_voice/config/locales) |
 | `setr voice_inBitrate 64000` | Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`. |
 | `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
 | `setr voice_enableUi 0` | Start with the speaking range HUD hidden. Players can change this in Voice Settings. |
@@ -207,7 +207,7 @@ Sky Voice checks radio and call access on both editions. On Enhanced, Cfx enforc
 
 ### Enhanced radio and call modes
 
-Set `Config.EnhancedChannels.Radio.Mode` and `Config.EnhancedChannels.Call.Mode` independently in [config.lua](config/config.lua), then restart `sky_voice`. The default `"non-spatial"` plays voice for channel members at any distance. Select `"spatial"` to position the voice at the speaker and limit reception to nearby members. Set that channel's `MaxDistance` in metres. FiveM uses the shorter of this value and the speaker's personal speaking range. Spatial calls are audible to nearby call participants. [FiveM proximity range](https://docs.fivem.net/natives/?_0xE7AC6D1B)
+Set `Config.EnhancedChannels.Radio.Mode` and `Config.EnhancedChannels.Call.Mode` independently in [config.lua](sky_voice/config/config.lua), then restart `sky_voice`. The default `"non-spatial"` plays voice for channel members at any distance. Select `"spatial"` to position the voice at the speaker and limit reception to nearby members. Set that channel's `MaxDistance` in metres. FiveM uses the shorter of this value and the speaker's personal speaking range. Spatial calls are audible to nearby call participants. [FiveM proximity range](https://docs.fivem.net/natives/?_0xE7AC6D1B)
 
 Server integrations can set the default for future rooms with `setDefaultChannelMode`. Use `setCallChannelMode(callId, "spatial", 12.0)` to switch an active call owned by your resource, or `setRadioChannelMode(channel, "spatial", 25.0)` for a radio frequency. Pass `"default"` to restore the current server default on a running channel.
 
@@ -355,7 +355,7 @@ On Legacy, local pma distance overrides and mode lists take precedence in the cl
 
 ## Events
 
-The events below belong to the FiveM resource and apply to both voice providers. See [TeamSpeak-only events and exports](teamspeak/README.md#teamspeak-only-api) for plugin connection, microphone and output state.
+The events below belong to the FiveM resource and apply to both voice providers. See [TeamSpeak-only events and exports](teamspeak_plugin/README.md#teamspeak-only-api) for plugin connection, microphone and output state.
 
 ### Sky Voice client events
 

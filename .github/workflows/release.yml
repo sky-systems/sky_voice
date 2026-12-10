@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   release:
-    name: Package and publish Sky Voice
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: Package FiveM resource and TeamSpeak plugin
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - name: Check out tagged source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -24,7 +24,34 @@ jobs:
           persist-credentials: false
 
       - name: Package installable resource
-        run: python3 -B .github/scripts/package_release.py "$GITHUB_REF_NAME" "$RUNNER_TEMP/sky-voice-release"
+        run: python -B .github/scripts/package_release.py $env:GITHUB_REF_NAME (Join-Path $env:RUNNER_TEMP 'sky-voice-release')
+
+      - name: Build Windows TeamSpeak installer
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'sky-voice-tools'
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          $zigArchive = Join-Path $tools 'zig.zip'
+          $sdkArchive = Join-Path $tools 'sdk.zip'
+          $jsonHeader = Join-Path $tools 'json.hpp'
+          $sdkRevision = '4aa90a53aa150cbf81e13bc97e68c0431b26499f'
+          Invoke-WebRequest 'https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip' -OutFile $zigArchive
+          Invoke-WebRequest "https://codeload.github.com/teamspeak/ts3client-pluginsdk/zip/$sdkRevision" -OutFile $sdkArchive
+          Invoke-WebRequest 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp' -OutFile $jsonHeader
+          if ((Get-FileHash -LiteralPath $zigArchive).Hash -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') {
+              throw 'Unexpected Zig archive checksum.'
+          }
+          if ((Get-FileHash -LiteralPath $jsonHeader).Hash -ne 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63') {
+              throw 'Unexpected JSON header checksum.'
+          }
+          Expand-Archive -LiteralPath $zigArchive -DestinationPath $tools
+          Expand-Archive -LiteralPath $sdkArchive -DestinationPath $tools
+          $build = @{
+              Zig = Join-Path $tools 'zig-x86_64-windows-0.15.2/zig.exe'
+              Sdk = Join-Path $tools "ts3client-pluginsdk-$sdkRevision"
+              JsonInclude = $tools
+              Output = Join-Path $env:RUNNER_TEMP 'sky-voice-release'
+          }
+          .\teamspeak_plugin\build.ps1 @build
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -36,27 +63,28 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
-          set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          archive="$RUNNER_TEMP/sky-voice-release/sky_voice-$tag.zip"
-          assets=("$archive" "$archive.sha256")
-
-          if release=$(gh release view "$tag" --json assets,isDraft); then
-            missing=()
-            for asset in "${assets[@]}"; do
-              if ! jq -e --arg name "${asset##*/}" 'any(.assets[]; .name == $name and .state == "uploaded")' <<<"$release" >/dev/null; then
-                missing+=("$asset")
-              fi
-            done
-
-            if ((${#missing[@]})); then
-              gh release upload "$tag" "${missing[@]}"
-            fi
-            if jq -e '.isDraft' <<<"$release" >/dev/null; then
-              gh release edit "$tag" --draft=false --latest
-            fi
-          else
-            gh release create "$tag" "${assets[@]}" --verify-tag --title "$tag" --generate-notes --latest
-          fi
+          $tag = $env:GITHUB_REF_NAME
+          $output = Join-Path $env:RUNNER_TEMP 'sky-voice-release'
+          $assets = @(
+              (Join-Path $output "sky_voice-$tag.zip")
+              (Join-Path $output "sky_voice-$tag.zip.sha256")
+              (Join-Path $output 'sky_voice.ts3_plugin')
+          )
+          $details = gh release view "$tag" --json assets,isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+              $release = $details | ConvertFrom-Json
+              $uploaded = @($release.assets | Where-Object state -eq 'uploaded' | ForEach-Object name)
+              $missing = @($assets | Where-Object { [IO.Path]::GetFileName($_) -notin $uploaded })
+              if ($missing.Count) {
+                  gh release upload "$tag" @missing
+                  if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed.' }
+              }
+              if ($release.isDraft) {
+                  gh release edit "$tag" --draft=false --latest
+                  if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
+              }
+          } else {
+              gh release create "$tag" @assets --verify-tag --title "$tag" --generate-notes --latest
+              if ($LASTEXITCODE -ne 0) { throw 'Release creation failed.' }
+          }

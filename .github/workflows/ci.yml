@@ -45,7 +45,7 @@ jobs:
 
       - name: Verify the installable package
         run: |
-          version=$(sed -nE 's/^version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' fxmanifest.lua)
+          version=$(sed -nE 's/^version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' sky_voice/fxmanifest.lua)
           python3 -B .github/scripts/package_release.py "$version" "$RUNNER_TEMP/sky-voice-ci"
 
   frontend:
@@ -60,7 +60,9 @@ jobs:
 
       - name: Validate the static NUI
         run: |
-          node --check ui/settings.js
+          node --check sky_voice/ui/settings.js
+          node --check sky_voice/ui/teamspeak.js
+          node --check sky_voice/server/teamspeak/session.js
           python3 -B - <<'PY'
           from html.parser import HTMLParser
           from pathlib import Path
@@ -74,9 +76,9 @@ jobs:
                       styles.add(fields["href"])
 
           scripts, styles = set(), set()
-          AssetReferences().feed(Path("ui/index.html").read_text(encoding="utf-8"))
+          AssetReferences().feed(Path("sky_voice/ui/index.html").read_text(encoding="utf-8"))
           assert "settings.js" in scripts and "settings.css" in styles
           for name in scripts | styles:
-              if not (Path("ui") / name).is_file():
+              if not (Path("sky_voice/ui") / name).is_file():
                   raise SystemExit(f"Missing NUI asset: {name}")
           PY

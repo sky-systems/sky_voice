@@ -11,6 +11,7 @@ provide "pma-voice"
 
 shared_scripts {
     "config/config.lua",
+    "config/teamspeak.lua",
     "shared/ranges.lua",
     "shared/stations.lua",
     "compat/exports.lua"
@@ -28,7 +29,7 @@ server_scripts {
     "server/module/megaphone.lua",
     "server/module/chat.lua",
     "server/module/teamspeak.lua",
-    "server/teamspeak/gateway.js"
+    "server/teamspeak/session.js"
 }
 
 client_scripts {

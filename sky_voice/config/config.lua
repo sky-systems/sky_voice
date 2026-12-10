@@ -1,30 +1,17 @@
 Config = {}
 
-Config.Provider = "native" -- "native" (Enhanced or Legacy) or "teamspeak" (TS3 plugin).
-
-Config.TeamSpeak = {
-    Endpoint = "", -- Public HTTPS origin for the Sky Voice gateway.
-    ServerAddress = "", -- TeamSpeak server address as entered in TS3, for example ts.example.com.
-    ChannelId = 0, -- Dedicated TS3 gameplay channel.
-    TalkKey = "N",
-    SecondaryRadioKey = "CAPITAL",
-    VoiceActivation = false, -- Default speaking mode in TeamSpeak.
-    AllowPlayerVoiceActivation = true,
-    UpdateMs = 120,
-    SpeakerDistance = 8.0
-}
+-- Use "native" for FiveM voice or "teamspeak" with config/teamspeak.lua.
+Config.Provider = "native"
 
 Config.Commands = {
     Settings = "voice_settings",
     Admin = "voice_admin",
     Cycle = "voice_cycle",
-    Radio = "voice_radio",
+    Radio = "voice_radio", -- Primary radio push-to-talk.
     Volume = "voice_volume",
     Intent = "voice_intent",
     Mute = "voice_mute",
     Microphone = "voice_microphone",
-    TeamSpeakTalk = "voice_talk",
-    TeamSpeakSecondaryRadio = "voice_radio_secondary"
 }
 
 Config.RangeHud = {
@@ -80,7 +67,7 @@ Config.default_mode = 2
 Config.max_modes = 16
 Config.max_proximity_distance = 50.0
 Config.mode_key = "F11"
-Config.radio_key = "LMENU"
+Config.radio_key = "LMENU" -- Left Alt, primary radio.
 
 Config.public_radio_limit = 99
 Config.allow_radio_ace = false -- Enable sky_voice.radio.<channel> for client joins.

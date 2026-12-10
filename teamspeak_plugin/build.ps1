@@ -15,6 +15,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $JsonInclude 'json.hpp') -PathType L
 }
 
 $root = Split-Path -Parent $PSScriptRoot
+$manifest = Get-Content -LiteralPath (Join-Path $root 'sky_voice/fxmanifest.lua') -Raw
+$releaseVersion = [regex]::Match($manifest, '(?m)^version "([0-9]+[.][0-9]+[.][0-9]+)"').Groups[1].Value
+if (-not $releaseVersion) { throw 'Set the release version in sky_voice/fxmanifest.lua.' }
 $destination = New-Item -ItemType Directory -Path $Output -Force
 $buildName = "sky_voice-$([guid]::NewGuid().ToString('N'))"
 $buildDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) $buildName)
@@ -23,8 +26,8 @@ $dll = Join-Path $buildDir.FullName 'sky_voice_win64.dll'
 try {
     $compilerArgs = @(
         'c++', '-std=c++20', '-fexperimental-library', '-target', 'x86_64-windows-gnu', '-shared', '-O2', '-s'
-        '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-I', (Join-Path $Sdk 'include'), '-I', $JsonInclude
-        (Join-Path $PSScriptRoot 'plugin/plugin.cpp'), '-o', $dll, '-lwinhttp', '-lws2_32', '-lbcrypt', '-lcrypt32'
+        '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', ('-DSKY_VOICE_VERSION=' + $releaseVersion), '-I', (Join-Path $Sdk 'include'), '-I', $JsonInclude
+        (Join-Path $PSScriptRoot 'plugin/plugin.cpp'), '-o', $dll, '-lws2_32', '-lbcrypt', '-lcrypt32'
     )
     & $Zig @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw 'Win64 plugin compilation failed.' }
@@ -52,10 +55,13 @@ try {
         try {
             $entries = @{
                 'plugins/sky_voice_win64.dll' = $dll
-                'package.ini' = (Join-Path $PSScriptRoot 'package.ini')
                 'LICENSE' = (Join-Path $root 'LICENSE')
                 'NOTICE' = (Join-Path $PSScriptRoot 'NOTICE')
             }
+            $metadata = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'package.ini')).Replace('@version@', $releaseVersion)
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('package.ini').Open())
+            try { $writer.Write($metadata) } finally { $writer.Dispose() }
+
             foreach ($name in $entries.Keys | Sort-Object) {
                 [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $entries[$name], $name) | Out-Null
             }

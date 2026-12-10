@@ -9,16 +9,18 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 
 namespace sky {
-namespace discovery {
+namespace bridge {
 
 constexpr unsigned short port = 30129;
-constexpr size_t limit = 2048;
+constexpr size_t messageLimit = 512 * 1024;
 
 class Socket {
 public:
@@ -136,23 +138,63 @@ inline bool upgrade(SOCKET socket, Clock::time_point deadline, std::stop_token s
                            "Connection: Upgrade\r\nSec-WebSocket-Accept: " + accepted + "\r\n\r\n");
 }
 
-inline std::string readMessage(SOCKET socket, Clock::time_point deadline, std::stop_token stop) {
-    std::array<unsigned char, 2> header{};
-    if (!readExact(socket, reinterpret_cast<char*>(header.data()), header.size(), deadline, stop)
-        || header[0] != 0x81 || (header[1] & 0x80) == 0) return {};
-    size_t size = header[1] & 0x7f;
-    if (size == 127) return {};
-    if (size == 126) {
-        if (!readExact(socket, reinterpret_cast<char*>(header.data()), header.size(), deadline, stop)) return {};
-        size = (size_t(header[0]) << 8) | header[1];
+inline bool writeFrame(SOCKET socket, unsigned char opcode, std::string_view message) {
+    std::string packet(1, char(0x80 | opcode));
+    const auto size = uint64_t(message.size());
+    if (size < 126) {
+        packet.push_back(char(size));
+    } else {
+        const int length = size <= 0xffff ? 2 : 8;
+        packet.push_back(char(length == 2 ? 126 : 127));
+        for (int shift = (length - 1) * 8; shift >= 0; shift -= 8) packet.push_back(char(size >> shift));
     }
-    if (size == 0 || size > limit) return {};
-    std::array<unsigned char, 4> key{};
-    if (!readExact(socket, reinterpret_cast<char*>(key.data()), key.size(), deadline, stop)) return {};
-    std::string result(size, '\0');
-    if (!readExact(socket, result.data(), result.size(), deadline, stop)) return {};
-    for (size_t index = 0; index < result.size(); ++index) result[index] ^= key[index % key.size()];
-    return result;
+    packet += message;
+    return sendAll(socket, packet);
+}
+
+inline std::optional<std::string> readMessage(SOCKET socket, Clock::time_point deadline,
+                                               std::stop_token stop, size_t limit = messageLimit) {
+    std::string message;
+    bool fragmented = false;
+    while (!stop.stop_requested()) {
+        std::array<unsigned char, 2> header{};
+        if (!readExact(socket, reinterpret_cast<char*>(header.data()), header.size(), deadline, stop)
+            || (header[0] & 0x70) || !(header[1] & 0x80)) return {};
+        const bool finished = (header[0] & 0x80) != 0;
+        const auto opcode = header[0] & 15;
+        uint64_t size = header[1] & 0x7f;
+        const bool control = opcode >= 8;
+        if (control && (!finished || size > 125)) return {};
+        if (size >= 126) {
+            std::array<unsigned char, 8> bytes{};
+            const int count = size == 126 ? 2 : 8;
+            if (!readExact(socket, reinterpret_cast<char*>(bytes.data()), count, deadline, stop)) return {};
+            size = 0;
+            for (int index = 0; index < count; ++index) size = (size << 8) | bytes[index];
+        }
+        if (size > limit - message.size()) return {};
+
+        std::array<unsigned char, 4> key{};
+        if (!readExact(socket, reinterpret_cast<char*>(key.data()), key.size(), deadline, stop)) return {};
+        std::string payload(static_cast<size_t>(size), '\0');
+        if (!readExact(socket, payload.data(), payload.size(), deadline, stop)) return {};
+        for (size_t index = 0; index < payload.size(); ++index) payload[index] ^= key[index % key.size()];
+
+        if (opcode == 8) {
+            writeFrame(socket, 8, payload);
+            return {};
+        }
+        if (opcode == 9) {
+            if (!writeFrame(socket, 10, payload)) return {};
+            continue;
+        }
+        if (opcode == 10) continue;
+        if ((fragmented && opcode != 0) || (!fragmented && opcode != 1)) return {};
+        message += payload;
+        if (finished) return message;
+        fragmented = true;
+    }
+    return {};
 }
 
 template <typename Receive>
@@ -179,15 +221,10 @@ bool listen(std::stop_token stop, Receive receive) {
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
         const auto deadline = Clock::now() + std::chrono::seconds(5);
         if (!upgrade(client, deadline, stop)) continue;
-        const auto data = readMessage(client, deadline, stop);
-        if (data.empty()) continue;
-        const std::string_view answer = receive(data) ? "{\"ok\":true}" : "{\"ok\":false}";
-        std::string packet{ char(0x81), char(answer.size()) };
-        packet += answer;
-        sendAll(client, packet);
+        receive(client, deadline, stop);
     }
     return true;
 }
 
-} // namespace discovery
+} // namespace bridge
 } // namespace sky

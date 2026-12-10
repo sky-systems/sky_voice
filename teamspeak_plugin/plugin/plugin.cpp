@@ -1,4 +1,4 @@
-#include "discovery.hpp"
+#include "bridge.hpp"
 #include "transport.hpp"
 
 #include <algorithm>
@@ -20,6 +20,8 @@
 #include "ts3_functions.h"
 
 #define SKY_EXPORT extern "C" __declspec(dllexport)
+#define SKY_STRING_IMPL(value) #value
+#define SKY_STRING(value) SKY_STRING_IMPL(value)
 
 namespace {
 using namespace std::chrono_literals;
@@ -33,18 +35,19 @@ std::jthread discovery;
 std::atomic<unsigned> revision{0};
 std::atomic<uint64> managedHandler{0};
 std::atomic<int64_t> validUntil{0};
-std::atomic<bool> captureAllowed{false};
+enum class CaptureRoute { blocked, proximity, radio };
+std::atomic<CaptureRoute> captureRoute{CaptureRoute::blocked};
+std::atomic<bool> radioHeld{false};
 std::atomic<bool> talking{false};
 std::string receivedProof;
 
 struct Link {
     uint64 handler = 0;
     unsigned revision = 0;
-    std::string endpoint;
+    std::shared_ptr<sky::Transport> transport;
     std::string server;
     std::string serverUid;
     std::string nickname;
-    std::string code;
 };
 std::optional<Link> queued;
 
@@ -65,13 +68,6 @@ struct Identity {
     Json fields() const {
         return { {"id", id}, {"uid", uid}, {"server", server}, {"channel", channel} };
     }
-};
-
-struct Session {
-    std::string token;
-    anyID id = 0;
-    uint64 channel = 0;
-    bool voiceActivation = false;
 };
 
 int64_t nowMs() {
@@ -118,36 +114,38 @@ int selfInt(uint64 handler, size_t flag, int fallback = 0) {
     return value;
 }
 
-void setInput(uint64 handler, int value) {
-    if (ts3.setClientSelfVariableAsInt(handler, CLIENT_INPUT_DEACTIVATED, value) == ERROR_ok) {
-        ts3.flushClientSelfUpdates(handler, nullptr);
-    }
+bool setInput(uint64 handler, int value) {
+    if (ts3.setClientSelfVariableAsInt(handler, CLIENT_INPUT_DEACTIVATED, value) != ERROR_ok) return false;
+    ts3.flushClientSelfUpdates(handler, nullptr);
+    return true;
+}
+
+bool microphoneEnabled(uint64 handler) {
+    return selfInt(handler, CLIENT_INPUT_MUTED, 1) == 0 && selfInt(handler, CLIENT_OUTPUT_MUTED, 1) == 0;
 }
 
 void closeAudio() {
-    captureAllowed = false;
+    captureRoute = CaptureRoute::blocked;
     validUntil = 0;
     std::atomic_store(&playback, std::shared_ptr<const Mixes>{});
 }
 
 bool interrupted(std::stop_token stop, const Link& link) {
-    return stop.stop_requested() || revision.load() != link.revision;
+    return stop.stop_requested() || revision.load() != link.revision || !link.transport->connected();
 }
 
-std::optional<Session> authenticate(const sky::Transport& transport, const Identity& identity,
-                                   const Link& link, const Session& previous, std::stop_token stop) {
+uint64 authenticate(const Identity& identity, const Link& link, std::stop_token stop) {
     {
         std::lock_guard lock(control);
         receivedProof.clear();
     }
     auto body = identity.fields();
     body["action"] = "pair";
-    if (previous.token.empty()) body["code"] = link.code;
-    else body["token"] = previous.token;
-    auto response = transport.post(std::move(body));
-    if (response.value("httpStatus", 0) != 200) {
-        print("Pairing failed (" + response.value("error", std::string("gateway_error")) + ").");
-        return {};
+    auto reply = link.transport->post(std::move(body));
+    if (interrupted(stop, link)) return 0;
+    if (reply.value("status", 0) != 200) {
+        print("Pairing failed (" + reply.value("error", std::string("connection_error")) + ").");
+        return 0;
     }
     std::string proof;
     {
@@ -157,53 +155,45 @@ std::optional<Session> authenticate(const sky::Transport& transport, const Ident
     }
     if (proof.empty() || interrupted(stop, link)) {
         if (!interrupted(stop, link)) print("TeamSpeak did not deliver the private pairing message.");
-        return {};
+        return 0;
     }
-    response = transport.post({ {"action", "prove"}, {"challenge", response.at("challenge")},
-                                {"proof", proof} });
-    if (response.value("httpStatus", 0) != 200) {
-        print("Pairing failed (" + response.value("error", std::string("gateway_error")) + ").");
-        return {};
+    reply = link.transport->post({ {"action", "prove"}, {"proof", proof} });
+    if (interrupted(stop, link)) return 0;
+    if (reply.value("status", 0) != 200) {
+        print("Pairing failed (" + reply.value("error", std::string("connection_error")) + ").");
+        return 0;
     }
-    return Session{ response.at("token").get<std::string>(), identity.id,
-                    response.at("channel").get<uint64>(), response.at("voiceActivation").get<bool>() };
+    return reply.at("channel").get<uint64>();
 }
 
 class Audio {
 public:
     Audio(uint64 handler, uint64 previousChannel, bool ownsConnection)
         : handler_(handler), previousChannel_(previousChannel), ownsConnection_(ownsConnection) {
-        savedInput_ = selfInt(handler_, CLIENT_INPUT_DEACTIVATED, INPUT_DEACTIVATED);
-        char* value = nullptr;
-        if (ts3.getPreProcessorConfigValue(handler_, "vad", &value) == ERROR_ok) {
-            savedVad_ = takeString(value);
-        }
-        setInput(handler_, INPUT_DEACTIVATED);
         talking = false;
         managedHandler = handler_;
     }
 
     ~Audio() {
-        closeAudio();
+        reset();
         auto identity = identify(handler_);
-        if (identity) {
-            clearTargets(identity->id);
-            if (!ownsConnection_ && channel_ && identity->channel == channel_ && previousChannel_ != channel_) {
-                ts3.requestClientMove(handler_, identity->id, previousChannel_, "", nullptr);
-            }
-            restoreVad();
-            setInput(handler_, savedInput_);
+        if (!ownsConnection_ && identity && channel_ && identity->channel == channel_ && previousChannel_ != channel_) {
+            ts3.requestClientMove(handler_, identity->id, previousChannel_, "", nullptr);
         }
         if (ownsConnection_) ts3.stopConnection(handler_, "");
         managedHandler = 0;
-        talking = false;
     }
 
     void reset() {
         closeAudio();
         talking = false;
-        setInput(handler_, INPUT_DEACTIVATED);
-        input_ = INPUT_DEACTIVATED;
+        releaseRadioInput();
+        if (targets_.empty()) return;
+        anyID id = 0;
+        if (ts3.getClientID(handler_, &id) == ERROR_ok) {
+            const anyID empty[] = { 0 };
+            ts3.requestClientSetWhisperList(handler_, id, nullptr, empty, nullptr);
+        }
         targets_.clear();
     }
 
@@ -211,7 +201,7 @@ public:
         channel_ = channel;
     }
 
-    void apply(const Json& frame, const Identity& identity, bool voiceActivation) {
+    void apply(const Json& frame, const Identity& identity) {
         auto routes = std::make_shared<Mixes>();
         std::vector<anyID> targets;
         if (frame.is_object()) {
@@ -232,54 +222,44 @@ public:
         std::atomic_store(&playback, std::shared_ptr<const Mixes>(std::move(routes)));
         validUntil = nowMs() + 1500;
 
-        const bool force = frame.is_object() && frame.value("force", false);
-        const int vad = force ? 0 : (voiceActivation ? 1 : -1);
-        auto input = !targets.empty() && (force || voiceActivation) ? INPUT_ACTIVE : INPUT_DEACTIVATED;
-        if (targets != targets_ || input != input_ || vad != vad_) {
-            captureAllowed = false;
-            setInput(handler_, INPUT_DEACTIVATED);
-            if (targets != targets_) {
-                if (targets.empty()) {
-                    clearTargets(identity.id);
-                } else {
-                    auto terminated = targets;
-                    terminated.push_back(0);
-                    if (ts3.requestClientSetWhisperList(handler_, identity.id, nullptr, terminated.data(), nullptr) != ERROR_ok) {
-                        input_ = INPUT_DEACTIVATED;
-                        return;
-                    }
-                }
-                targets_ = std::move(targets);
+        const bool radio = frame.is_object() && frame.value("force", false);
+        if (targets != targets_) {
+            captureRoute = CaptureRoute::blocked;
+            auto terminated = targets;
+            terminated.push_back(0);
+            if (ts3.requestClientSetWhisperList(handler_, identity.id, nullptr, terminated.data(), nullptr) != ERROR_ok) {
+                releaseRadioInput();
+                return;
             }
-            if (vad != vad_) {
-                if (vad == -1) restoreVad();
-                else if (!savedVad_.empty()) ts3.setPreProcessorConfigValue(handler_, "vad", vad ? "true" : "false");
-                vad_ = vad;
-            }
-            input_ = input;
-            if (input_ == INPUT_ACTIVE) setInput(handler_, INPUT_ACTIVE);
+            targets_ = std::move(targets);
         }
-        captureAllowed = input_ == INPUT_ACTIVE;
+
+        if (radio && radioHeld && !targets_.empty() && microphoneEnabled(handler_)) {
+            // TeamSpeak owns the user's capture mode. Open only its PTT gate while transmitting.
+            if (selfInt(handler_, CLIENT_INPUT_DEACTIVATED, INPUT_ACTIVE) == INPUT_DEACTIVATED
+                && setInput(handler_, INPUT_ACTIVE)) {
+                openedForRadio_ = true;
+            }
+        } else {
+            // Restore the inactive gate before allowing proximity samples on the new route.
+            if (openedForRadio_) captureRoute = CaptureRoute::blocked;
+            releaseRadioInput();
+            if (openedForRadio_) return;
+        }
+        if (targets_.empty()) captureRoute = CaptureRoute::blocked;
+        else captureRoute = radio ? CaptureRoute::radio : CaptureRoute::proximity;
     }
 
 private:
-    void clearTargets(anyID id) const {
-        const anyID empty[] = { 0 };
-        ts3.requestClientSetWhisperList(handler_, id, nullptr, empty, nullptr);
-    }
-
-    void restoreVad() const {
-        if (!savedVad_.empty()) ts3.setPreProcessorConfigValue(handler_, "vad", savedVad_.c_str());
+    void releaseRadioInput() {
+        if (openedForRadio_ && setInput(handler_, INPUT_DEACTIVATED)) openedForRadio_ = false;
     }
 
     uint64 handler_;
     uint64 previousChannel_;
     bool ownsConnection_;
     uint64 channel_ = 0;
-    int savedInput_ = INPUT_DEACTIVATED;
-    int input_ = INPUT_DEACTIVATED;
-    int vad_ = -1;
-    std::string savedVad_;
+    bool openedForRadio_ = false;
     std::vector<anyID> targets_;
 };
 
@@ -299,7 +279,6 @@ uint64 findConnectedServer(const std::string& serverUid) {
 }
 
 void runLink(Link link, std::stop_token stop) {
-    sky::Transport transport(link.endpoint);
     link.handler = findConnectedServer(link.serverUid);
     bool ownsConnection = false;
     if (!link.handler) {
@@ -327,7 +306,8 @@ void runLink(Link link, std::stop_token stop) {
     }
 
     Audio audio(link.handler, initial->channel, ownsConnection);
-    Session session;
+    anyID pairedId = 0;
+    uint64 channel = 0;
     int frameRevision = -1;
     auto lastSuccess = nowMs();
     bool reportedLoss = false;
@@ -335,66 +315,53 @@ void runLink(Link link, std::stop_token stop) {
         auto identity = identify(link.handler);
         if (identity && identity->server != initial->server) break;
         try {
-            if (identity && (session.token.empty() || session.id != identity->id)) {
-                auto paired = authenticate(transport, *identity, link, session, stop);
-                if (!paired) break;
-                session = std::move(*paired);
-                audio.setChannel(session.channel);
+            if (identity && pairedId != identity->id) {
+                channel = authenticate(*identity, link, stop);
+                if (!channel) break;
+                pairedId = identity->id;
+                audio.setChannel(channel);
                 audio.reset();
                 frameRevision = -1;
                 print("Linked to FiveM voice.");
                 identity = identify(link.handler);
             }
-            if (identity && identity->id == session.id && identity->channel == session.channel) {
+            if (identity && identity->id == pairedId && identity->channel == channel) {
                 auto poll = identity->fields();
                 poll["action"] = "poll";
-                poll["token"] = session.token;
                 poll["revision"] = frameRevision;
-                poll["status"] = { talking.load(), selfInt(link.handler, CLIENT_INPUT_MUTED, 1) == 0,
+                poll["status"] = { talking.load(), microphoneEnabled(link.handler),
                                     selfInt(link.handler, CLIENT_OUTPUT_MUTED, 1) == 0 };
-                auto response = transport.post(std::move(poll));
+                auto response = link.transport->post(std::move(poll));
                 if (interrupted(stop, link)) break;
-                if (response.value("httpStatus", 0) != 200) {
-                    print("Voice session expired. Run the FiveM link command again.");
+                if (response.value("status", 0) != 200) {
+                    print("Voice session expired. Reconnecting.");
                     break;
                 }
                 const auto current = identify(link.handler);
-                if (!current || current->id != session.id || current->channel != session.channel
-                    || current->server != initial->server) {
+                if (!current || current->id != pairedId || current->channel != channel || current->server != initial->server) {
                     audio.reset();
                     continue;
                 }
-                const auto& frame = response.at("frame");
                 frameRevision = response.at("revision").get<int>();
-                const bool activation = frame.is_object()
-                    && frame.value("voiceActivation", session.voiceActivation);
-                audio.apply(frame, *current, activation);
+                audio.apply(response.at("frame"), *current);
                 lastSuccess = nowMs();
                 if (reportedLoss) print("Voice connection restored.");
                 reportedLoss = false;
                 continue;
             }
         } catch (const std::exception& error) {
-            if (session.token.empty()) throw;
+            if (!pairedId) throw;
             if (!reportedLoss) print(error.what());
             reportedLoss = true;
         }
 
         audio.reset();
         if (nowMs() - lastSuccess > 25'000) {
-            print("Voice connection lost. Run the FiveM link command again.");
+            print("Voice connection lost. Reconnecting.");
             break;
         }
         std::unique_lock lock(control);
         wake.wait_for(lock, 400ms, [&] { return interrupted(stop, link); });
-    }
-    audio.reset();
-    if (!session.token.empty() && !reportedLoss) {
-        try {
-            transport.post({ {"action", "leave"}, {"token", session.token} });
-        } catch (const std::exception&) {
-            // The gateway expires the session if it cannot receive the leave request.
-        }
     }
 }
 
@@ -413,28 +380,23 @@ void run(std::stop_token stop) {
         } catch (const std::exception& error) {
             print(error.what());
         }
+        link.transport->close();
     }
 }
 
-bool acceptDiscovery(std::string_view data) {
-    auto message = Json::parse(data, nullptr, false);
+bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>& transport) {
     if (!message.is_object()) return false;
-    for (const auto* key : { "endpoint", "server", "serverUid", "nickname", "ticket" }) {
+    for (const auto* key : { "server", "serverUid", "nickname" }) {
         if (!message.contains(key) || !message.at(key).is_string()) return false;
     }
 
     Link link;
-    link.endpoint = message.at("endpoint").get<std::string>();
+    link.transport = transport;
     link.server = message.at("server").get<std::string>();
     link.serverUid = message.at("serverUid").get<std::string>();
     link.nickname = message.at("nickname").get<std::string>();
-    link.code = message.at("ticket").get<std::string>();
-    if (!link.endpoint.starts_with("https://") || link.endpoint.size() > 253
-        || link.server.empty() || link.server.size() > 253 || link.serverUid.empty() || link.serverUid.size() > 64
-        || link.nickname.empty() || link.nickname.size() > 120 || link.code.size() != 20
-        || !std::all_of(link.code.begin(), link.code.end(), [](unsigned char ch) {
-            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-        })) return false;
+    if (link.server.empty() || link.server.size() > 253 || link.serverUid.empty() || link.serverUid.size() > 64
+        || link.nickname.empty() || link.nickname.size() > 120) return false;
 
     std::lock_guard lock(control);
     link.revision = ++revision;
@@ -444,13 +406,40 @@ bool acceptDiscovery(std::string_view data) {
     return true;
 }
 
+void serveBridge(SOCKET socket, sky::bridge::Clock::time_point deadline, std::stop_token stop) {
+    auto bootstrap = sky::bridge::readMessage(socket, deadline, stop, 2048);
+    if (!bootstrap) return;
+    auto transport = std::make_shared<sky::Transport>();
+    if (!acceptBootstrap(Json::parse(*bootstrap, nullptr, false), transport)) return;
+
+    while (!stop.stop_requested() && transport->connected()) {
+        auto request = transport->takeRequest();
+        if (!request.empty() && !sky::bridge::writeFrame(socket, 1, request)) break;
+        if (!sky::bridge::readable(socket, 25)) continue;
+        auto message = sky::bridge::readMessage(socket, sky::bridge::Clock::now() + 1s, stop);
+        if (!message) break;
+        auto data = Json::parse(*message, nullptr, false);
+        if (!data.is_object()) break;
+        if (data.contains("radioHeld") && data["radioHeld"].is_boolean()) {
+            radioHeld = data["radioHeld"].get<bool>();
+        } else {
+            transport->receive(std::move(data));
+        }
+    }
+
+    transport->close();
+    radioHeld = false;
+    closeAudio();
+    wake.notify_all();
+}
+
 bool fresh(uint64 handler) {
     return managedHandler.load() == handler && validUntil.load() > nowMs();
 }
 } // namespace
 
 SKY_EXPORT const char* ts3plugin_name() { return "Sky Voice"; }
-SKY_EXPORT const char* ts3plugin_version() { return "0.1.0"; }
+SKY_EXPORT const char* ts3plugin_version() { return SKY_STRING(SKY_VOICE_VERSION); }
 SKY_EXPORT int ts3plugin_apiVersion() { return 26; }
 SKY_EXPORT const char* ts3plugin_author() { return "Sky Systems"; }
 SKY_EXPORT const char* ts3plugin_description() { return "Voice chat for FiveM."; }
@@ -462,7 +451,7 @@ SKY_EXPORT void ts3plugin_setFunctionPointers(const TS3Functions functions) {
 SKY_EXPORT int ts3plugin_init() {
     worker = std::jthread(run);
     discovery = std::jthread([](std::stop_token stop) {
-        if (!sky::discovery::listen(stop, acceptDiscovery) && ts3.printMessageToCurrentTab) {
+        if (!sky::bridge::listen(stop, serveBridge) && ts3.printMessageToCurrentTab) {
             print("The local FiveM WebSocket could not start on port 30129.");
         }
     });
@@ -512,7 +501,9 @@ SKY_EXPORT void ts3plugin_onTalkStatusChangeEvent(uint64 handler, int status, in
 
 SKY_EXPORT void ts3plugin_onEditCapturedVoiceDataEvent(uint64 handler, short* samples, int count,
                                                        int channels, int* edited) {
-    if (handler == managedHandler.load() && (!fresh(handler) || !captureAllowed.load())) {
+    if (handler != managedHandler.load()) return;
+    const auto route = captureRoute.load();
+    if (!fresh(handler) || route == CaptureRoute::blocked || (route == CaptureRoute::radio) != radioHeld.load()) {
         std::fill_n(samples, static_cast<size_t>(count) * channels, short(0));
         *edited = 1;
     }

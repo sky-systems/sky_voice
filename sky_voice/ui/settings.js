@@ -46,8 +46,6 @@ const status = document.getElementById("status");
 const error = document.getElementById("error");
 const modes = document.getElementById("modes");
 const playback = document.getElementById("playback");
-const teamspeakActivationRow = document.getElementById("teamspeak-activation-row");
-const teamspeakActivation = document.getElementById("teamspeak-activation");
 const secondaryVolumeRow = document.getElementById("secondary-radio-volume-row");
 const secondaryVolumeLabel = document.getElementById("secondary-radio-volume-label");
 const radioOutputs = document.getElementById("radio-outputs");
@@ -259,9 +257,6 @@ function render(message) {
     if (!wasOpen || languageChanged) showGameSettings(message.game_voice, labels);
 
     playback.hidden = !message.playback;
-    teamspeakActivationRow.hidden = !message.teamspeak;
-    teamspeakActivation.disabled = !message.teamspeak?.editable_activation;
-    if (message.teamspeak) teamspeakActivation.value = message.teamspeak.voice_activation ? "activated" : "ptt";
     secondaryVolumeRow.hidden = !message.teamspeak;
     secondaryVolumeLabel.textContent = message.teamspeak?.secondary_volume || "";
     radioOutputs.hidden = !message.playback?.radio_output;
@@ -366,26 +361,6 @@ for (const input of hudInputs) {
         change("hud", { key: input.name, value });
     });
 }
-teamspeakActivation.addEventListener("change", async () => {
-    if (!data?.teamspeak?.editable_activation) return;
-    const enabled = teamspeakActivation.value === "activated";
-    const currentSession = session;
-    teamspeakActivation.disabled = true;
-    try {
-        const response = await post("teamspeakActivation", { enabled });
-        if (currentSession !== session || !data.teamspeak) return;
-        if (response.ok) data.teamspeak.voice_activation = enabled;
-        else showError(response.error);
-    } catch {
-        if (currentSession === session) showError("timeout");
-    } finally {
-        if (currentSession === session && data.teamspeak) {
-            teamspeakActivation.value = data.teamspeak.voice_activation ? "activated" : "ptt";
-            teamspeakActivation.disabled = !data.teamspeak.editable_activation;
-        }
-    }
-});
-
 for (const button of receiveButtons) {
     button.addEventListener("click", () => {
         const slot = button.dataset.radioSlot;

@@ -8,11 +8,6 @@ local empty_receive = {}
 local native_output = false
 local valid_outputs = { left = true, center = true, right = true }
 local teamspeak_preferences_queued = false
-local stored_activation = GetResourceKvpString("teamspeak_activation")
-local activation = Config.TeamSpeak.VoiceActivation == true
-if Config.TeamSpeak.AllowPlayerVoiceActivation ~= false and stored_activation then
-    activation = stored_activation == "true"
-end
 
 local function stored_output(kind)
     local side = GetResourceKvpString(kind .. "_output")
@@ -55,8 +50,7 @@ function VoiceClient.SendTeamSpeakPlayback()
         if not teamspeak_playback() then return end
         TriggerServerEvent("sky_voice:teamspeak:playback", {
             radio = volumes.radio, secondary_radio = volumes.secondary_radio, call = volumes.call,
-            radio_output = outputs.radio, secondary_radio_output = outputs.secondary_radio,
-            voice_activation = activation
+            radio_output = outputs.radio, secondary_radio_output = outputs.secondary_radio
         })
     end)
 end
@@ -109,9 +103,7 @@ local function send_settings(open_admin)
         },
         teamspeak = teamspeak_playback() and {
             disconnected = VoiceText.teamSpeakDisconnected or VoiceLocales.en.teamSpeakDisconnected,
-            secondary_volume = VoiceText.teamSpeakSecondaryVolume or VoiceLocales.en.teamSpeakSecondaryVolume,
-            voice_activation = activation,
-            editable_activation = Config.TeamSpeak.AllowPlayerVoiceActivation ~= false
+            secondary_volume = VoiceText.teamSpeakSecondaryVolume or VoiceLocales.en.teamSpeakSecondaryVolume
         } or nil,
         game_voice = not teamspeak_playback() and game_voice or nil
     })
@@ -194,18 +186,6 @@ end)
 local function can_edit_playback(data)
     return VoiceClient.settings_open and editable_playback() and type(data) == "table"
 end
-
-RegisterNUICallback("teamspeakActivation", function(data, cb)
-    if not can_edit_playback(data) or not teamspeak_playback()
-        or Config.TeamSpeak.AllowPlayerVoiceActivation == false or type(data.enabled) ~= "boolean" then
-        cb({ ok = false, error = "invalid_setting" })
-        return
-    end
-    activation = data.enabled
-    SetResourceKvp("teamspeak_activation", tostring(activation))
-    VoiceClient.SendTeamSpeakPlayback()
-    cb({ ok = true })
-end)
 
 RegisterNUICallback("volume", function(data, cb)
     if not can_edit_playback(data) or (data.kind ~= "radio" and data.kind ~= "call"
