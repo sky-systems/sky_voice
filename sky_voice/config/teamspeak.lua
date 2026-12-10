@@ -11,6 +11,10 @@ Config.TeamSpeak = {
     -- Use the address players enter in TeamSpeak, for example "ts.example.com:9988".
     ServerAddress = "",
 
+    -- TeamSpeak nickname in the gameplay channel. Set false to keep the player's nickname.
+    -- Placeholders are {serverid}, {playername}, {channelid}, and {guid}.
+    NamePattern = "[{serverid}] {playername}",
+
     -- Commands omit the + and - prefixes. Players can rebind the keys in FiveM.
     -- Normal speaking mode and its PTT key are set in TeamSpeak.
     Controls = {

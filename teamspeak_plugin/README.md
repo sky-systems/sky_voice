@@ -53,6 +53,14 @@ FiveM calculates which players can hear each other. Before whispering, each plug
 2. Join the FiveM server. The plugin joins the gameplay channel on the matching TeamSpeak tab automatically. If your server did not set `ServerAddress` or the **TeamSpeak server itself** requires a login password, connect to it in TeamSpeak first.
 3. Open `/voice_settings` to change the speaking range, playback and HUD. The HUD shows the TeamSpeak connection status.
 
+## Player names in TeamSpeak
+
+`Config.TeamSpeak.NamePattern` sets the nickname displayed in the gameplay channel. The default is `"[{serverid}] {playername}"`. Supported placeholders are `{serverid}` for the FiveM ID, `{playername}` for the FiveM player name, `{channelid}` for the TeamSpeak channel ID and `{guid}` for a short identifier generated for the voice session. Set `NamePattern = false` to keep the TeamSpeak nickname. The plugin restores the prior nickname when the session ends.
+
+## Test and status
+
+In TeamSpeak, open **Plugins → Sky Voice → Test / Status**. The report appears in the current TeamSpeak tab. It shows the local WebSocket, the FiveM connection, the expected and current TeamSpeak server and channel, the microphone or PTT state, and the number of authorized listeners. Selecting a TeamSpeak user also shows their numeric TS3 client ID. The Sky Voice label appears when the plugin has recognized an active voice session for that user.
+
 ## Controls
 
 | Action | Default | Change in |

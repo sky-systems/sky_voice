@@ -39,6 +39,9 @@ std::atomic<unsigned> revision{0};
 std::atomic<uint64> managedHandler{0};
 std::atomic<unsigned> channelRevision{0};
 std::atomic<int64_t> validUntil{0};
+std::atomic<bool> listenerReady{false};
+std::atomic<size_t> routedListeners{0};
+constexpr int statusMenuId = 1;
 enum class CaptureRoute { blocked, proximity, radio };
 std::atomic<CaptureRoute> captureRoute{CaptureRoute::blocked};
 std::atomic<bool> radioHeld{false};
@@ -52,11 +55,20 @@ struct Link {
     std::string server;
     std::string serverUid;
     std::string nickname;
+    std::string channelNickname;
     uint64 channel = 0;
     std::string channelPassword;
     std::string marker;
 };
 std::optional<Link> queued;
+
+struct Diagnostics {
+    std::weak_ptr<sky::Transport> transport;
+    std::string serverUid;
+    uint64 channel = 0;
+    std::string lastNotice;
+};
+Diagnostics diagnostics;
 
 struct Mix {
     float gain;
@@ -83,6 +95,10 @@ int64_t nowMs() {
 }
 
 void print(const std::string& message) {
+    {
+        std::lock_guard lock(control);
+        diagnostics.lastNotice = message;
+    }
     ts3.printMessageToCurrentTab(("[Sky Voice] " + message).c_str());
 }
 
@@ -127,6 +143,17 @@ bool setInput(uint64 handler, int value) {
     return true;
 }
 
+std::string ownNickname(uint64 handler) {
+    char* value = nullptr;
+    if (ts3.getClientSelfVariableAsString(handler, CLIENT_NICKNAME, &value) != ERROR_ok) return {};
+    return takeString(value);
+}
+
+bool setNickname(uint64 handler, const std::string& nickname) {
+    return ts3.setClientSelfVariableAsString(handler, CLIENT_NICKNAME, nickname.c_str()) == ERROR_ok
+        && ts3.flushClientSelfUpdates(handler, nullptr) == ERROR_ok;
+}
+
 bool microphoneEnabled(uint64 handler) {
     return selfInt(handler, CLIENT_INPUT_MUTED, 1) == 0 && selfInt(handler, CLIENT_OUTPUT_MUTED, 1) == 0;
 }
@@ -134,6 +161,7 @@ bool microphoneEnabled(uint64 handler) {
 void closeAudio() {
     captureRoute = CaptureRoute::blocked;
     validUntil = 0;
+    routedListeners = 0;
     std::atomic_store(&playback, std::shared_ptr<const Mixes>{});
 }
 
@@ -151,7 +179,8 @@ public:
 
     ~Audio() {
         reset();
-        peerSessions.clear();
+        restoreNickname();
+        peerSessions.end(ts3);
         auto identity = identify(handler_);
         if (!ownsConnection_ && identity && channel_ && identity->channel == channel_ && previousChannel_ != channel_) {
             ts3.requestClientMove(handler_, identity->id, previousChannel_, "", nullptr);
@@ -171,6 +200,21 @@ public:
             ts3.requestClientSetWhisperList(handler_, id, nullptr, empty, nullptr);
         }
         targets_.clear();
+    }
+
+    void applyNickname(const std::string& nickname) {
+        if (nickname.empty() || !appliedNickname_.empty()) return;
+        auto current = ownNickname(handler_);
+        if (current.empty() || current == nickname || !setNickname(handler_, nickname)) return;
+        originalNickname_ = std::move(current);
+        appliedNickname_ = nickname;
+    }
+
+    void restoreNickname() {
+        if (appliedNickname_.empty()) return;
+        if (ownNickname(handler_) == appliedNickname_) setNickname(handler_, originalNickname_);
+        appliedNickname_.clear();
+        originalNickname_.clear();
     }
 
     void apply(const Json& frame, const Identity& identity) {
@@ -197,6 +241,7 @@ public:
         const bool radio = frame.is_object() && frame.value("force", false);
         if (targets != targets_) {
             captureRoute = CaptureRoute::blocked;
+            routedListeners = 0;
             auto terminated = targets;
             terminated.push_back(0);
             if (ts3.requestClientSetWhisperList(handler_, identity.id, nullptr, terminated.data(), nullptr) != ERROR_ok) {
@@ -205,6 +250,7 @@ public:
             }
             targets_ = std::move(targets);
         }
+        routedListeners = targets_.size();
 
         if (radio && radioHeld && !targets_.empty() && microphoneEnabled(handler_)) {
             // TeamSpeak owns the user's capture mode. Open only its PTT gate while transmitting.
@@ -241,6 +287,8 @@ private:
     bool ownsConnection_;
     uint64 channel_;
     bool openedForRadio_ = false;
+    std::string originalNickname_;
+    std::string appliedNickname_;
     std::vector<anyID> targets_;
 };
 
@@ -313,10 +361,6 @@ void runLink(Link link, std::stop_token stop) {
                 const auto enteredChannel = channelRevision.load();
                 if (pairedId != identity->id || pairedChannelRevision != enteredChannel) {
                     audio.reset();
-                    if (!peerSessions.begin(ts3, link.handler, identity->id, link.channel, link.marker)) {
-                        print("Could not start the TeamSpeak plugin session.");
-                        break;
-                    }
                     auto registration = identity->fields();
                     registration["action"] = "link";
                     const auto reply = link.transport->post(std::move(registration));
@@ -328,6 +372,12 @@ void runLink(Link link, std::stop_token stop) {
                     pairedId = identity->id;
                     pairedChannelRevision = enteredChannel;
                     frameRevision = -1;
+                    if (channelRevision.load() != enteredChannel) continue;
+                    if (!peerSessions.begin(ts3, link.handler, identity->id, link.channel, link.marker)) {
+                        print("Could not start the TeamSpeak plugin session.");
+                        break;
+                    }
+                    audio.applyNickname(link.channelNickname);
                     print("Linked to FiveM voice.");
                 }
 
@@ -356,6 +406,7 @@ void runLink(Link link, std::stop_token stop) {
 
             if (pairedId) {
                 audio.reset();
+                audio.restoreNickname();
                 peerSessions.clear();
                 link.transport->post({ {"action", "leave"} });
                 pairedId = 0;
@@ -415,6 +466,10 @@ bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>&
     link.server = message.at("server").get<std::string>();
     link.serverUid = message.at("serverUid").get<std::string>();
     link.nickname = message.at("nickname").get<std::string>();
+    if (message.contains("channelNickname") && message["channelNickname"].is_string()) {
+        link.channelNickname = message["channelNickname"].get<std::string>();
+        if (link.channelNickname.size() > 120) return false;
+    }
     link.channel = message.at("channel").get<uint64>();
     link.channelPassword = message.at("channelPassword").get<std::string>();
     link.marker = message.at("marker").get<std::string>();
@@ -423,6 +478,9 @@ bool acceptBootstrap(const Json& message, const std::shared_ptr<sky::Transport>&
 
     std::lock_guard lock(control);
     link.revision = ++revision;
+    diagnostics.transport = transport;
+    diagnostics.serverUid = link.serverUid;
+    diagnostics.channel = link.channel;
     queued = std::move(link);
     closeAudio();
     wake.notify_all();
@@ -459,6 +517,49 @@ void serveBridge(SOCKET socket, sky::bridge::Clock::time_point deadline, std::st
 bool fresh(uint64 handler) {
     return managedHandler.load() == handler && validUntil.load() > nowMs();
 }
+void printStatus(uint64 selectedHandler) {
+    Diagnostics status;
+    {
+        std::lock_guard lock(control);
+        status = diagnostics;
+    }
+    auto transport = status.transport.lock();
+    const auto activeHandler = managedHandler.load();
+    const auto handler = activeHandler ? activeHandler : selectedHandler;
+    const auto identity = handler ? identify(handler) : std::nullopt;
+
+    std::string report = "[Sky Voice] Test / Status · v" SKY_STRING(SKY_VOICE_VERSION);
+    report += "\nLocal WebSocket (127.0.0.1:" + std::to_string(sky::bridge::port) + ") ";
+    report += listenerReady ? "Listening" : "Unavailable";
+    report += "\nFiveM connection ";
+    report += transport && transport->connected() ? "Connected" : "Waiting";
+    if (status.channel) {
+        report += "\nExpected TS3 server " + status.serverUid + ", channel " + std::to_string(status.channel);
+    }
+    if (identity) {
+        report += "\nCurrent TS3 server " + identity->server + ", channel " + std::to_string(identity->channel);
+        report += "\nMicrophone ";
+        if (!microphoneEnabled(handler)) report += "Muted";
+        else if (selfInt(handler, CLIENT_INPUT_DEACTIVATED, INPUT_DEACTIVATED) == INPUT_DEACTIVATED) {
+            report += "Waiting for TeamSpeak PTT";
+        } else {
+            report += "Active";
+        }
+        float level = 0.0f;
+        if (ts3.getPreProcessorInfoValueFloat(handler, "decibel_last_period", &level) == ERROR_ok && std::isfinite(level)) {
+            report += " (" + std::to_string(std::lround(level)) + " dB input)";
+        }
+    } else {
+        report += "\nTeamSpeak disconnected";
+    }
+    if (identity && fresh(handler)) {
+        report += "\nVoice routing ready, " + std::to_string(routedListeners.load()) + " authorized listeners";
+    } else {
+        report += "\nVoice routing waiting";
+    }
+    if (!status.lastNotice.empty()) report += "\nLast notice " + status.lastNotice;
+    ts3.printMessageToCurrentTab(report.c_str());
+}
 } // namespace
 
 SKY_EXPORT const char* ts3plugin_name() { return "Sky Voice"; }
@@ -478,6 +579,11 @@ SKY_EXPORT void ts3plugin_infoData(uint64 handler, uint64 id, PluginItemType typ
         value = "Server UID " + takeString(uid);
     } else if (type == PLUGIN_CHANNEL) {
         value = "Channel ID " + std::to_string(id);
+    } else if (type == PLUGIN_CLIENT) {
+        const auto client = static_cast<anyID>(id);
+        value = "Client ID " + std::to_string(id);
+        const auto uid = peerUid(handler, client);
+        if (!uid.empty() && peerSessions.active(handler, client, uid)) value += " · Sky Voice active";
     } else {
         return;
     }
@@ -487,6 +593,28 @@ SKY_EXPORT void ts3plugin_infoData(uint64 handler, uint64 id, PluginItemType typ
 
 SKY_EXPORT void ts3plugin_freeMemory(void* data) { std::free(data); }
 
+SKY_EXPORT void ts3plugin_initMenus(PluginMenuItem*** items, char** icon) {
+    *items = nullptr;
+    *icon = nullptr;
+    auto** menu = static_cast<PluginMenuItem**>(std::calloc(2, sizeof(PluginMenuItem*)));
+    if (!menu) return;
+    auto* entry = static_cast<PluginMenuItem*>(std::calloc(1, sizeof(PluginMenuItem)));
+    if (!entry) {
+        std::free(menu);
+        return;
+    }
+    entry->type = PLUGIN_MENU_TYPE_GLOBAL;
+    entry->id = statusMenuId;
+    constexpr char label[] = "Test / Status";
+    std::memcpy(entry->text, label, sizeof(label));
+    menu[0] = entry;
+    *items = menu;
+}
+
+SKY_EXPORT void ts3plugin_onMenuItemEvent(uint64 handler, PluginMenuType type, int id, uint64) {
+    if (type == PLUGIN_MENU_TYPE_GLOBAL && id == statusMenuId && ts3.printMessageToCurrentTab) printStatus(handler);
+}
+
 SKY_EXPORT void ts3plugin_setFunctionPointers(const TS3Functions functions) {
     ts3 = functions;
 }
@@ -494,7 +622,9 @@ SKY_EXPORT void ts3plugin_setFunctionPointers(const TS3Functions functions) {
 SKY_EXPORT int ts3plugin_init() {
     worker = std::jthread(run);
     discovery = std::jthread([](std::stop_token stop) {
-        if (!sky::bridge::listen(stop, serveBridge) && ts3.printMessageToCurrentTab) {
+        const bool ran = sky::bridge::listen(stop, serveBridge, [] { listenerReady = true; });
+        listenerReady = false;
+        if (!ran && ts3.printMessageToCurrentTab) {
             print("The local FiveM WebSocket could not start on port 30129.");
         }
     });
@@ -536,8 +666,8 @@ SKY_EXPORT void ts3plugin_onClientMoveEvent(uint64 handler, anyID client, uint64
         ++channelRevision;
         closeAudio();
         peerSessions.clear();
-    } else {
-        peerSessions.remove(handler, client);
+    } else if (peerSessions.remove(handler, client)) {
+        ts3.requestInfoUpdate(handler, PLUGIN_CLIENT, client);
     }
 }
 

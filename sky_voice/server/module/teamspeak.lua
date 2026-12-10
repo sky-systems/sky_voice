@@ -100,16 +100,33 @@ AddEventHandler("sky_voice:ts3:available", function(ready)
     bridge_ready = ready == true
 end)
 
-AddEventHandler("sky_voice:ts3:opened", function(src, lease, password, marker)
+local function teamspeak_nickname(value)
+    value = value:gsub("%c", ""):match("^%s*(.-)%s*$")
+    local length = utf8.len(value)
+    if not length or length < 3 then return end
+    if length <= 30 then return value end
+    return value:sub(1, utf8.offset(value, 31) - 1)
+end
+
+AddEventHandler("sky_voice:ts3:opened", function(src, lease, password, marker, guid)
     local player = VoiceServer.players[src]
     local bridge = player and player.teamspeak_bridge
     if not bridge or bridge.lease ~= lease then return end
-    local name = (GetPlayerName(src) or ""):gsub("%c", "")
-    local length = utf8.len(name)
-    if not length or length < 3 or length > 24 then name = "Player " .. src end
+
+    local name = teamspeak_nickname(GetPlayerName(src) or "") or ("Player " .. src)
+    local pattern = config.NamePattern
+    local channel_nickname
+    if type(pattern) == "string" and pattern ~= "" then
+        local variables = {
+            serverid = tostring(src), playername = name, channelid = tostring(config.ChannelId), guid = guid
+        }
+        local formatted = pattern:gsub("{([%w_]+)}", variables)
+        channel_nickname = teamspeak_nickname(formatted) or ("Player " .. src)
+    end
     TriggerClientEvent("sky_voice:teamspeak:bootstrap", src, bridge.connection, {
         version = 2, server = config.ServerAddress, serverUid = config.ServerUid,
-        channel = config.ChannelId, channelPassword = password, marker = marker, nickname = name
+        channel = config.ChannelId, channelPassword = password, marker = marker, nickname = name,
+        channelNickname = channel_nickname
     })
 end)
 

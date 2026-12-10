@@ -197,8 +197,8 @@ inline std::optional<std::string> readMessage(SOCKET socket, Clock::time_point d
     return {};
 }
 
-template <typename Receive>
-bool listen(std::stop_token stop, Receive receive) {
+template <typename Receive, typename Ready>
+bool listen(std::stop_token stop, Receive receive, Ready ready) {
     Winsock runtime;
     if (!runtime.ready) return false;
     const Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
@@ -212,6 +212,7 @@ bool listen(std::stop_token stop, Receive receive) {
     local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(listener, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0
         || ::listen(listener, 4) != 0) return false;
+    ready();
 
     while (!stop.stop_requested()) {
         if (!readable(listener, 200)) continue;

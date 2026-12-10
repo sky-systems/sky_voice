@@ -130,7 +130,7 @@ on(prefix + "open", (src, lease) => {
     if (previous) close(previous);
     const marker = randomBytes(16).toString("hex");
     players.set(src, { src, lease, marker, seen: Date.now(), frame: null, revision: 0 });
-    signal("opened", src, lease, settings.password, marker);
+    signal("opened", src, lease, settings.password, marker, randomBytes(6).toString("hex"));
 });
 
 on(prefix + "close", (src, lease) => {
