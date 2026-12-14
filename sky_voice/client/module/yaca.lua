@@ -253,8 +253,13 @@ local yaca = {
     end,
     getCanUseMegaphone = function()
         local config = Config.Megaphone
-        return compatibility_megaphone and config.Enabled
-            and ((config.Item and config.Item.Enabled) == true or (config.Vehicle and config.Vehicle.Enabled) == true)
+        if not compatibility_megaphone or not config.Enabled then return false end
+        if config.Vehicle and config.Vehicle.Enabled then return true end
+        if config.Items == nil then return config.Item ~= nil and config.Item.Enabled == true end
+        for _, item in pairs(config.Items) do
+            if item.Enabled ~= false then return true end
+        end
+        return false
     end,
     setCanUseMegaphone = function(state)
         if type(state) ~= "boolean" then return false end

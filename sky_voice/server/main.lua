@@ -31,7 +31,8 @@ elseif enhanced then
         startup_error = "voice_disabled"
     elseif mumble_enabled == "true" or mumble_enabled == "1" then
         startup_error = "mumble_enabled"
-    elseif not CreateVoiceChannel or not SetPlayerVoiceProximityRange then
+    elseif not CreateVoiceChannel or not DeleteVoiceChannel or not AddPlayerToVoiceChannel
+        or not RemovePlayerFromVoiceChannel or not SetPlayerMutedInVoiceChannel or not SetPlayerVoiceProximityRange then
         startup_error = "artifact_unsupported"
     end
 end
@@ -69,10 +70,8 @@ end
 
 function VoiceServer.ApplyProximity(player, mode, bucket)
     if not enhanced then return true end
-    local src = player.source
     return EnhancedVoice.SetProximity(
-        src, bucket or GetPlayerRoutingBucket(src), player.proximity_room, VoiceServer.ProximityDistance(player, mode),
-        player.muted, player.deafened
+        player, bucket or GetPlayerRoutingBucket(player.source), VoiceServer.ProximityDistance(player, mode)
     )
 end
 
@@ -100,6 +99,7 @@ local function snapshot(player)
         call = player and player.call and player.call.id or 0,
         call_muted = player and player.call and player.call.members[player.source] == false or false,
         transmitting = player and player.transmitting or false,
+        pma_transmitting = player and player.pma_transmitting,
         secondary_transmitting = player and player.secondary_transmitting == true or false,
         dead = player and player.dead or false,
         death_voice = player and player.death_voice,
@@ -112,6 +112,9 @@ local function snapshot(player)
         megaphone_station = megaphone and megaphone.station,
         interactive_station = megaphone and megaphone.owner == resource and megaphone.station or nil,
         bucket = player and player.bucket,
+        proximity_generation = player and player.proximity_generation,
+        proximity_request = player and player.proximity_room_request,
+        proximity_ready = player and player.proximity_ready,
         proximity_overridden = player and player.proximity_override ~= nil or false,
         distance = player and VoiceServer.ProximityDistance(player) or VoiceRanges.modes[mode].distance,
         error = startup_error,
@@ -137,6 +140,7 @@ function VoiceServer.GetOrJoin(player_src, preferred_mode)
 
     local bucket = GetPlayerRoutingBucket(player_src)
     local player = { source = player_src, mode = mode, bucket = bucket, transmitting = false, muted = false }
+    if enhanced and Config.InteriorVoice and Config.InteriorVoice.Enhanced == true then player.proximity_generation = 0 end
     local ok, failure = VoiceServer.ApplyProximity(player, nil, bucket)
     if not ok then return nil, failure end
 
@@ -174,7 +178,7 @@ RegisterNetEvent("sky_voice:ready", function(preferred_mode)
     local player, failure = VoiceServer.GetOrJoin(player_src, preferred_mode)
     if not player then
         local state = snapshot(nil)
-        state.error = failure
+        state.error = enhanced and failure == "capacity" and "not_ready" or failure
         TriggerClientEvent("sky_voice:state", player_src, state)
         return
     end
@@ -247,6 +251,12 @@ if not startup_error then
 
         local changed = player.bucket ~= bucket
         player.bucket = bucket
+        if changed and player.proximity_generation then
+            -- The same ped may enter another bucket without moving or changing rooms.
+            player.proximity_generation = player.proximity_generation + 1
+            player.proximity_room, player.proximity_room_request = nil, nil
+            player.last_proximity_room_report = nil
+        end
         if VoiceServer.ReleaseMegaphoneOnBucketChange(player, bucket) then return end
 
         if enhanced then

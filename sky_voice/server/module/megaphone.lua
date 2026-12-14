@@ -96,6 +96,12 @@ local function watch_megaphones()
     end)
 end
 
+function VoiceServer.ReleaseStationOnDisconnect(player)
+    if not player.megaphone or not player.megaphone.station then return false end
+    apply(player, nil)
+    return true
+end
+
 function VoiceServer.ReleaseMegaphoneOnBucketChange(player, bucket)
     local megaphone = player.megaphone
     if megaphone and (megaphone.station or megaphone.use) and megaphone.bucket ~= bucket then
@@ -122,6 +128,7 @@ local function set_megaphone(value, selection, station_name, owner, use)
     if station_name then
         local station = stations[station_name]
         if not station then return false, "megaphone_station" end
+        if VoiceServer.teamspeak and (not player or not player.teamspeak_id) then return false, "not_ready" end
 
         if (station.bucket ~= nil and station.bucket ~= bucket) or not at_station(src, station) then
             return false, "megaphone_station_range"

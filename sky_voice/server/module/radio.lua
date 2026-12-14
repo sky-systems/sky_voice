@@ -37,6 +37,8 @@ function VoiceServer.LeaveSecondaryRadio(player)
     if not room then return end
 
     local src = player.source
+    if player.pending_ptt and player.pending_ptt.room == room then player.pending_ptt = nil end
+    if player.secondary_transmitting then VoiceChannels.EndRadioTransmission(room, src) end
     player.secondary_radio = nil
     player.secondary_transmitting = nil
     if not player.radio then player.radio_speaker = nil end
@@ -136,11 +138,12 @@ function VoiceServer.JoinRadio(player, channel, secondary, compatible)
     return failure
 end
 
-local function change_transmission(player, room, active, secondary)
+local function change_transmission(player, room, active, secondary, pma)
     if secondary then
         player.secondary_transmitting = active or nil
         room.listeners[player.source] = active
     else
+        player.pma_transmitting = active and pma or nil
         player.transmitting = active
         room.members[player.source] = active
     end
@@ -150,6 +153,7 @@ local function change_transmission(player, room, active, secondary)
 end
 
 function VoiceServer.StopRadio(player)
+    player.pending_ptt = nil
     if player.transmitting then
         change_transmission(player, player.radio, false)
         VoiceChannels.Notify(player.radio, player.source, false)
@@ -160,11 +164,13 @@ function VoiceServer.StopRadio(player)
     end
 end
 
-function VoiceServer.SetRadioTalking(player, active, secondary)
+function VoiceServer.SetRadioTalking(player, active, secondary, pma)
     if not player or type(active) ~= "boolean" then return end
     local slot = secondary and "secondary_radio" or "radio"
     local room = player[slot]
     local current = secondary and "secondary_transmitting" or "transmitting"
+    local pending = player.pending_ptt
+    if not active and pending and pending.slot == slot then player.pending_ptt = nil end
     if not room or (player[current] == true) == active then return end
 
     if active then
@@ -172,11 +178,24 @@ function VoiceServer.SetRadioTalking(player, active, secondary)
         if player.muted or player[other] or (VoiceServer.teamspeak and not player.teamspeak_id) then return end
         local timer = secondary and "last_secondary_ptt" or "last_ptt"
         local now = GetGameTimer()
-        if player[timer] and now - player[timer] < 120 then return end
+        if pending and pending.slot == slot then return end
+        player.pending_ptt = nil
+        local elapsed = player[timer] and now - player[timer]
+        if elapsed and elapsed >= 0 and elapsed < 120 then
+            -- Keep the start rate limit, but accept a held second press after a quick release.
+            local press = { slot = slot, room = room }
+            player.pending_ptt = press
+            SetTimeout(120 - elapsed, function()
+                if VoiceServer.players[player.source] ~= player or player.pending_ptt ~= press then return end
+                player.pending_ptt = nil
+                if player[slot] == room then VoiceServer.SetRadioTalking(player, true, secondary, pma) end
+            end)
+            return
+        end
         player[timer] = now
     end
 
-    change_transmission(player, room, active, secondary)
+    change_transmission(player, room, active, secondary, pma)
     VoiceServer.Publish(player)
     VoiceChannels.Notify(room, player.source, active, false, secondary)
 end
@@ -185,7 +204,7 @@ RegisterNetEvent("sky_voice:ptt", function(active, slot)
     VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, slot == "secondary_radio")
 end)
 RegisterNetEvent("pma-voice:setTalkingOnRadio", function(active)
-    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active)
+    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, false, true)
 end)
 
 function VoiceServer.SetPlayerRadio(value, channel, secondary, compatible)

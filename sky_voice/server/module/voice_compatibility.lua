@@ -20,14 +20,35 @@ local function radio_members(frequency)
     return result
 end
 
+local radio_request_interval = 160
+
 RegisterNetEvent("sky_voice:compatibility:radio", function(slot, frequency)
     local player = get_player(source)
     if not player or (slot ~= "radio" and slot ~= "secondary_radio") then return end
-    local timer = slot .. "_compatibility_request"
-    local now = GetGameTimer()
-    if player[timer] and now - player[timer] < 160 then return end
-    player[timer] = now
-    set_radio(player.source, frequency, slot == "secondary_radio")
+    local channel = VoiceServer.CompatibleFrequency(frequency)
+    if channel == nil then return end
+
+    -- Radios often leave and rejoin in one action. Keep one latest request per slot,
+    -- including while the previous channel's access check yields.
+    local key = slot .. "_compatibility_request"
+    local request = player[key]
+    if not request then
+        request = {}
+        player[key] = request
+    end
+    request.pending = channel
+    if request.worker then return end
+    request.worker = coroutine.running()
+    while request.pending ~= nil do
+        local delay = request.last and radio_request_interval - (GetGameTimer() - request.last) or 0
+        if delay > 0 then Wait(delay) end
+        if get_player(player.source) ~= player or request.pending == nil then break end
+        local next_channel = request.pending
+        request.pending = nil
+        request.last = GetGameTimer()
+        set_radio(player.source, next_channel, slot == "secondary_radio")
+    end
+    request.worker = nil
 end)
 
 local function set_radio_speaker(src, enabled)
@@ -69,6 +90,10 @@ function VoiceServer.PublishCompatibility(player, state)
         local old_frequency = previous[slot] or "0"
         previous[slot] = frequency
         if old_frequency ~= frequency then
+            -- An external reassignment supersedes older client requests, even if
+            -- the player returns to the original room before the delay expires.
+            local request = player[slot .. "_compatibility_request"]
+            if request and request.worker ~= coroutine.running() then request.pending = nil end
             changed[#changed + 1] = { "changedRadioFrequency", channel, frequency }
         end
     end

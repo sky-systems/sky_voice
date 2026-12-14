@@ -41,7 +41,7 @@ local mute_reason
 local function radio_label(channel, label)
     if channel == 0 then return end
     local detail = tostring(channel)
-    if #detail > 8 then detail = VoiceText.hud_radio_connected end
+    if type(channel) == "number" and (channel < 0 or #detail > 8) then detail = VoiceText.hud_radio_connected end
     return label .. " " .. detail
 end
 
@@ -204,8 +204,8 @@ end)
 AddEventHandler("sky_voice:stateChanged", function()
     local state = VoiceClient.state
     local available = state and not state.error
-    local primary = available and state.radio or 0
-    local secondary = available and state.secondary_radio or 0
+    local primary = available and (state.radio_frequency or state.radio) or 0
+    local secondary = available and (state.secondary_radio_frequency or state.secondary_radio) or 0
     local transmitting = primary ~= 0 and state.transmitting == true
     local secondary_active = secondary ~= 0 and state.secondary_transmitting == true
     local call_active = available and (state.call or 0) > 0 or false

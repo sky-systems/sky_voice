@@ -29,6 +29,7 @@ local function set_session(player, id, uid)
     player.teamspeak_id, player.teamspeak_uid = id, uid
     VoiceTeamSpeak.roster_revision = VoiceTeamSpeak.roster_revision + 1
     player.routing_frame = nil
+    local released_station = false
     if id then
         clients[player.source] = player
     else
@@ -44,8 +45,9 @@ local function set_session(player, id, uid)
             TriggerClientEvent("sky_voice:teamspeak:radioSignal", player.source, false, false)
         end
         VoiceServer.StopRadio(player)
+        released_station = VoiceServer.ReleaseStationOnDisconnect(player)
     end
-    VoiceServer.Publish(player)
+    if not released_station then VoiceServer.Publish(player) end
     TriggerEvent("sky_voice:teamspeak:connectionChanged", player.source, id ~= nil)
     if uid then
         TriggerEvent("yaca:external:playerTeamSpeakIdentifier", player.source, uid)

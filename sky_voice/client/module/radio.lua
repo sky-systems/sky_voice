@@ -1,4 +1,5 @@
 local held = false
+local held_by_pma = false
 local active_channel
 local active_slot
 local worker
@@ -19,15 +20,15 @@ local function set_teamspeak_radio_held(active)
     end
 end
 
-function VoiceClient.ReleaseRadio()
+function VoiceClient.ReleaseRadio(server_stopped)
     if not held then return end
     local slot = active_slot
-    held = false
+    held, held_by_pma = false, false
     worker = nil
     active_channel = nil
     active_slot = nil
     set_teamspeak_radio_held(false)
-    TriggerServerEvent("sky_voice:ptt", false, slot)
+    if not server_stopped then TriggerServerEvent("sky_voice:ptt", false, slot) end
     report_activity(false, slot)
 end
 
@@ -36,18 +37,18 @@ local function disabled()
     return not VoiceClient.radio_enabled or state.isDead or (state.disableRadio or 0) ~= 0 or IsPlayerDead(PlayerId())
 end
 
-local function start_radio(slot)
+local function start_radio(slot, from_pma)
     local state = VoiceClient.state
     if held or VoiceClient.settings_open or VoiceClient.test_open or not state or state.error or state.muted or state[slot] == 0
         or disabled() then return end
     if (state.backend == "legacy" and not LegacyVoice.ready)
         or (state.backend == "teamspeak" and not state.teamspeak_connected) then return end
 
-    held = true
+    held, held_by_pma = true, from_pma == true
     active_slot = slot
     active_channel = state[slot]
     set_teamspeak_radio_held(true)
-    TriggerServerEvent("sky_voice:ptt", true, slot)
+    if not from_pma then TriggerServerEvent("sky_voice:ptt", true, slot) end
 end
 
 function VoiceClient.CompatibleRadioTalking(slot, active)
@@ -95,6 +96,12 @@ end)
 
 AddEventHandler("sky_voice:stateChanged", function()
     local state = VoiceClient.state
+    -- External PMA scripts can send PTT directly to the server without using our local key.
+    if held_by_pma and not state.pma_transmitting then VoiceClient.ReleaseRadio(true) end
+    if state.pma_transmitting and not held then
+        start_radio("radio", true)
+        if not held then TriggerServerEvent("sky_voice:ptt", false, "radio") end
+    end
     if held and (state.error or state.muted or state[active_slot] ~= active_channel
         or (state.backend == "teamspeak" and not state.teamspeak_connected)) then
         VoiceClient.ReleaseRadio()

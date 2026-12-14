@@ -2,9 +2,16 @@ local voice_observers = {}
 local voice_reading
 local watching_native = false
 
+function VoiceClient.IsProximityReady(state)
+    if not state.proximity_ready then return false end
+    if state.proximity_generation == nil then return true end
+    return state.proximity_request ~= nil and state.proximity_request == VoiceClient.proximity_request
+end
+
 local function publish_voice(state, voice_enabled, mic_enabled, volume, talking, native_player)
     local teamspeak = state.backend == "teamspeak"
-    local ready = state.backend == "enhanced" or (LegacyVoice and LegacyVoice.ready) or state.teamspeak_connected == true
+    local ready = (state.backend == "enhanced" and VoiceClient.IsProximityReady(state))
+        or (LegacyVoice and LegacyVoice.ready) or state.teamspeak_connected == true
     local blocked = state.muted and "muted"
         or teamspeak and not ready and "teamspeak_disconnected"
         or voice_enabled == false and "voice_off"

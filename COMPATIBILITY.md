@@ -223,7 +223,7 @@ end)
   - A player leaves the call. The departing player receives their own removal too.
 - `pma-voice:setTalkingOnRadio`
   - `serverId, active`
-  - A radio member starts or stops transmitting.
+  - Reports transmissions on your primary frequency, including senders using their secondary radio. Listen to `sky_voice:member` for traffic on your secondary frequency.
 
 ### Client requests
 

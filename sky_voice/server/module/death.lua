@@ -2,6 +2,11 @@ local config = Config.DeathVoice or {}
 local modes = { full = true, listen = true, none = true }
 local default = config.Mode or "listen"
 assert(modes[default], "Invalid Config.DeathVoice.Mode.")
+local can_deafen = not VoiceServer.enhanced or (EnhancedVoice and EnhancedVoice.can_deafen)
+if default == "none" and not can_deafen then
+    default = "listen"
+    print('[sky_voice] SetPlayerDeafInVoiceChannel is unavailable. Using death mode "listen" until you update FXServer.')
+end
 local enabled = config.Enabled ~= false
 local medical = "sky_ambulancejob"
 local death_keys = { "isDead", "isdead", "dead", "isDowned", "inlaststand" }
@@ -40,6 +45,7 @@ end
 local function set_mode(value, mode, owner)
     local src = VoiceServer.ConnectedPlayer(value)
     if not src or not owner or (mode ~= false and not modes[mode]) then return false, "invalid_setting" end
+    if mode == "none" and not can_deafen then return false, "unsupported_backend" end
     local player, failure = VoiceServer.GetOrJoin(src)
     if not player then return false, failure end
     local override = player.death_override

@@ -98,6 +98,7 @@ local function read_issue()
 
     local voice_enabled, mic_enabled = VoiceClient.ReadGameVoiceProfile()
     if voice_enabled == false then return "voice_off" end
+    if state.backend == "enhanced" and not VoiceClient.IsProximityReady(state) then return "not_ready" end
     if state.backend == "legacy" and not (LegacyVoice and LegacyVoice.ready) then return "legacy_disconnected" end
     if mic_enabled == false and checks.Microphone == true then return "mic_off" end
 end

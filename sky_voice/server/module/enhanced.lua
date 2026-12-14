@@ -1,4 +1,4 @@
-EnhancedVoice = {}
+EnhancedVoice = { can_deafen = type(SetPlayerDeafInVoiceChannel) == "function" }
 
 local resource = GetCurrentResourceName()
 local channels = {}
@@ -44,7 +44,9 @@ function EnhancedVoice.SetRange(player_src, distance)
     return true
 end
 
-function EnhancedVoice.SetProximity(player_src, bucket, area, distance, muted, deafened)
+local function apply_proximity(player, bucket, distance)
+    local player_src, area = player.source, player.proximity_room
+    local muted, deafened = player.muted, player.deafened
     if separate_rooms and not area then
         EnhancedVoice.LeaveProximity(player_src)
         return true
@@ -90,11 +92,37 @@ function EnhancedVoice.SetProximity(player_src, bucket, area, distance, muted, d
     return true
 end
 
+function EnhancedVoice.SetProximity(player, bucket, distance)
+    local ok, failure = apply_proximity(player, bucket, distance)
+    player.proximity_ready = proximity_by_player[player.source] ~= nil
+    if player.proximity_ready then
+        player.proximity_retry = nil
+    elseif not separate_rooms and not player.proximity_retry and VoiceServer.players[player.source] == player then
+        -- With room separation disabled there is no client room report to retry admission.
+        local retry = {}
+        player.proximity_retry = retry
+        local delay = 500
+        local function rejoin()
+            local src = player.source
+            if VoiceServer.players[src] ~= player or player.proximity_retry ~= retry then return end
+            if GetPlayerRoutingBucket(src) == player.bucket and VoiceServer.ApplyProximity(player) then
+                VoiceServer.Publish(player)
+                return
+            end
+            delay = math.min(delay * 2, 8000)
+            SetTimeout(delay, rejoin)
+        end
+        SetTimeout(delay, rejoin)
+    end
+    return ok, failure
+end
+
 if separate_rooms then
-    RegisterNetEvent("sky_voice:proximityRoom", function(request, net_id, reported)
+    RegisterNetEvent("sky_voice:proximityRoom", function(request, net_id, reported, generation)
         local src = tonumber(source)
         local player = VoiceServer.players[src]
-        if not player or type(request) ~= "number" or not math.tointeger(request) or request < 1
+        if not player or generation ~= player.proximity_generation
+            or type(request) ~= "number" or not math.tointeger(request) or request < 1
             or request > 2147483647 or type(net_id) ~= "number" or not math.tointeger(net_id)
             or net_id < 1 or net_id > 65535 then return end
 
@@ -104,6 +132,7 @@ if separate_rooms then
 
         local ped = GetPlayerPed(src)
         if not ped or ped == 0 or NetworkGetNetworkIdFromEntity(ped) ~= net_id then return end
+        if GetPlayerRoutingBucket(src) ~= player.bucket then return end
 
         -- GTA room metadata exists on the client. A report only changes its sender's proximity channel.
         local area = "outdoors"
@@ -133,8 +162,8 @@ if separate_rooms then
 
         player.proximity_net_id, player.proximity_room = net_id, area
         player.proximity_room_request = request
-        if VoiceServer.ApplyProximity(player) then
-            TriggerClientEvent("sky_voice:proximityRoomApplied", src, request)
+        if VoiceServer.ApplyProximity(player, nil, player.bucket) then
+            TriggerClientEvent("sky_voice:proximityRoomApplied", src, request, generation)
         end
     end)
 end
@@ -148,18 +177,21 @@ function EnhancedVoice.JoinRoom(player, room, muted)
     return true
 end
 
-local function apply_restrictions(room, player, muted)
+local function apply_restrictions(room, src, muted, deaf)
     if not room then return end
-    SetPlayerMutedInVoiceChannel(room.channel, player.source, muted)
-    SetPlayerDeafInVoiceChannel(room.channel, player.source, player.deafened == true)
+    SetPlayerMutedInVoiceChannel(room.channel, src, muted)
+    if deaf ~= nil then SetPlayerDeafInVoiceChannel(room.channel, src, deaf) end
 end
 
-function EnhancedVoice.SetMuted(player)
-    apply_restrictions(proximity_by_player[player.source], player, player.muted)
-    apply_restrictions(player.radio, player, player.muted or not player.transmitting)
-    apply_restrictions(player.secondary_radio, player, player.muted or not player.secondary_transmitting)
+function EnhancedVoice.SetMuted(player, deaf_changed)
+    local src, muted = player.source, player.muted
+    local deaf
+    if deaf_changed and EnhancedVoice.can_deafen then deaf = player.deafened end
+    apply_restrictions(proximity_by_player[src], src, muted, deaf)
+    apply_restrictions(player.radio, src, muted or not player.transmitting, deaf)
+    apply_restrictions(player.secondary_radio, src, muted or not player.secondary_transmitting, deaf)
     if player.call then
-        apply_restrictions(player.call, player, player.muted or player.call.members[player.source] == false)
+        apply_restrictions(player.call, src, muted or player.call.members[src] == false, deaf)
     end
 end
 

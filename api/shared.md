@@ -454,6 +454,7 @@ end
 - `isPlayerDead(serverId)` reads Sky Voice's current death/downed status on the server. It returns false for a player without voice state.
 - `setPlayerDead(serverId, dead)` sets or clears the calling resource's death override using the configured default behavior.
 - `setPlayerDeathVoiceMode(serverId, mode)` accepts `"listen"`, `"none"`, `"full"` or `false` to release the caller's override. A second resource cannot replace an active medical override. Releasing it restores automatic detection.
+- On Enhanced, `"none"` requires `SetPlayerDeafInVoiceChannel`. A script requesting this mode on an older build receives `false, "unsupported_backend"`. If the configured default is `"none"`, the server logs a warning and uses `"listen"` until FXServer is updated.
 - `setPlayerMuteOverride(serverId, enabled)` toggles a temporary outgoing mute owned by the calling resource. It combines with death and moderation restrictions and clears on resource stop or player disconnect. It does not create an admin notice or a moderation timer.
 - The server-local event `sky_voice:playerDeathChanged(serverId, dead, mode)` fires when the effective status or mode changes. The third argument is `false` while no death mode is applicable.
 

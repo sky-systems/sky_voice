@@ -46,20 +46,20 @@ function VoiceChannels.Notify(room, player_src, active, added, secondary)
     local has_listeners = first_listener and (first_listener ~= player_src or next(room.listeners, first_listener) ~= nil)
     if not has_peers and not talking_changed and not has_listeners then return end
 
-    -- Both radio slots share a roster. PMA events still describe the primary slot.
+    -- PMA tracks the receiver's primary frequency. Either slot can transmit on it.
     local member_payload = (has_listeners or (has_peers and (radio or not VoiceServer.enhanced)))
         and msgpack.pack_args(room.kind, room.id, player_src, active)
     local event, payload
-    if not secondary and (has_peers or talking_changed) then
+    if talking_changed then
+        event = "pma-voice:setTalkingOnRadio"
+        payload = msgpack.pack_args(player_src, active)
+    elseif has_peers and not secondary then
         if active == nil then
             event = leave_events[room.kind]
             payload = msgpack.pack_args(player_src)
         elseif added then
             event = radio and "pma-voice:addPlayerToRadio" or "pma-voice:addPlayerToCall"
             payload = radio and msgpack.pack_args(player_src, room.names[player_src]) or msgpack.pack_args(player_src)
-        elseif talking_changed then
-            event = "pma-voice:setTalkingOnRadio"
-            payload = msgpack.pack_args(player_src, active)
         end
     end
     local member_size = member_payload and #member_payload
@@ -76,6 +76,16 @@ function VoiceChannels.Notify(room, player_src, active, added, secondary)
     if has_listeners then
         for target in pairs(room.listeners) do
             if target ~= player_src then TriggerClientEventInternal("sky_voice:member", target, member_payload, member_size) end
+        end
+    end
+end
+
+-- Leaving mid-PTT has no key-up. Sky listeners already receive the member removal.
+function VoiceChannels.EndRadioTransmission(room, src)
+    local payload = msgpack.pack_args(src, false)
+    for target in pairs(room.members) do
+        if target ~= src then
+            TriggerClientEventInternal("pma-voice:setTalkingOnRadio", target, payload, #payload)
         end
     end
 end
@@ -191,6 +201,7 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
     end
     if old_room then
         if enhanced then RemovePlayerFromVoiceChannel(old_room.channel, player_src) end
+        if kind == "radio" and player.transmitting then VoiceChannels.EndRadioTransmission(old_room, player_src) end
         old_room.members[player_src] = nil
         old_room.names[player_src] = nil
         VoiceChannels.Notify(old_room, player_src, nil)
@@ -201,6 +212,8 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
     player[kind] = room
     player["last_" .. kind] = old_room and old_room.id or 0
     if kind == "radio" then
+        if player.pending_ptt and player.pending_ptt.room == old_room then player.pending_ptt = nil end
+        player.pma_transmitting = nil
         player.transmitting = false
         if id == 0 and not player.secondary_radio then player.radio_speaker = nil end
     end

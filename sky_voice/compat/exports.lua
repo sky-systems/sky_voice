@@ -1,5 +1,8 @@
 function IsOriginalVoiceResourceStarted(name)
-    return GetResourceState(name) == "started" and GetResourceMetadata(name, "sky_voice_provider", 0) ~= "true"
+    if GetResourceState(name) ~= "started" then return false end
+    -- Enhanced normalizes "true" in manifest metadata to "1".
+    local marker = GetResourceMetadata(name, "sky_voice_provider", 0)
+    return marker ~= "true" and marker ~= "1"
 end
 
 function RegisterVoiceAlias(resource, handlers, overrides)

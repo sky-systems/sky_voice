@@ -13,14 +13,15 @@ function VoiceServer.ApplyVoiceRestrictions(player)
     local muted = player.mute_info ~= nil or player.voice_restrictions ~= nil or death == "listen" or death == "none"
     local deafened = death == "none"
     local mute_changed = player.muted ~= muted
-    if not mute_changed and (player.deafened == true) == deafened then return end
+    local deaf_changed = (player.deafened == true) ~= deafened
+    if not mute_changed and not deaf_changed then return end
     player.muted, player.deafened = muted, deafened
     if mute_changed and muted then
         player.teamspeak_talk = false
         VoiceServer.StopRadio(player)
     end
     if VoiceServer.enhanced then
-        EnhancedVoice.SetMuted(player)
+        EnhancedVoice.SetMuted(player, deaf_changed)
     elseif mute_changed and VoiceServer.legacy then
         MumbleSetPlayerMuted(player.source, muted)
     elseif mute_changed and VoiceServer.teamspeak then
