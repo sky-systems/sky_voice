@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include "plugin_definitions.h"
 #include "teamspeak/public_errors.h"
@@ -36,6 +38,8 @@ public:
             marker_ = marker;
             peers_.clear();
             replyPending_ = false;
+            retryDelay_ = firstRetry;
+            nextRetry_ = Clock::now() + firstRetry;
             pluginId = pluginId_;
             message = std::string(announcePrefix) + std::string(marker);
         }
@@ -89,26 +93,51 @@ public:
         return it != peers_.end() && it->second.uid == uid && it->second.marker == marker;
     }
 
-    void flushReply(const TS3Functions& ts3, uint64 handler) {
-        std::string pluginId, reply;
+    void sync(const TS3Functions& ts3, uint64 handler, std::vector<anyID>& missing) {
+        std::string pluginId, message;
         uint64 channel;
         anyID own;
+        bool retry;
         {
             std::lock_guard lock(mutex_);
+            if (handler != handler_) return;
             const auto now = Clock::now();
-            if (handler != handler_ || !replyPending_ || now < nextReply_) return;
-            replyPending_ = false;
-            nextReply_ = now + std::chrono::seconds(1);
-            pluginId = pluginId_;
-            reply = std::string(replyPrefix) + marker_;
+            if (missing.empty()) {
+                retryDelay_ = firstRetry;
+                nextRetry_ = std::min(nextRetry_, now + firstRetry);
+            }
+            retry = !missing.empty() && now >= nextRetry_;
+            if ((!retry && !replyPending_) || now < nextSend_) return;
+            nextSend_ = now + std::chrono::seconds(1);
             channel = channel_;
             own = ownId_;
         }
+
+        // Keep the reply queued if TeamSpeak has not resolved our channel yet.
         uint64 current = 0;
-        if (ts3.getChannelOfClient(handler, own, &current) == ERROR_ok && current == channel) {
-            ts3.sendPluginCommand(handler, pluginId.c_str(), reply.c_str(),
-                                  PluginCommandTarget_CURRENT_CHANNEL, nullptr, nullptr);
+        if (ts3.getChannelOfClient(handler, own, &current) != ERROR_ok || current != channel) return;
+        {
+            std::lock_guard lock(mutex_);
+            if (handler != handler_ || channel != channel_ || own != ownId_) return;
+            pluginId = pluginId_;
+            message = std::string(retry ? announcePrefix : replyPrefix) + marker_;
+            if (retry) {
+                nextRetry_ = Clock::now() + retryDelay_;
+                retryDelay_ = std::min(retryDelay_ * 2, std::chrono::seconds(30));
+            } else {
+                replyPending_ = false;
+            }
         }
+
+        // A peer may appear in both directions. Never re-announce to the entire channel.
+        if (retry) {
+            std::sort(missing.begin(), missing.end());
+            missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
+            missing.push_back(0);
+        }
+        ts3.sendPluginCommand(handler, pluginId.c_str(), message.c_str(),
+                              retry ? PluginCommandTarget_CLIENT : PluginCommandTarget_CURRENT_CHANNEL,
+                              retry ? missing.data() : nullptr, nullptr);
     }
 
     void receive(const TS3Functions& ts3, uint64 handler, anyID peer, std::string_view uid, std::string_view message) {
@@ -163,7 +192,10 @@ private:
     std::string pluginId_;
     std::string marker_;
     bool replyPending_ = false;
-    Clock::time_point nextReply_{};
+    static constexpr std::chrono::seconds firstRetry{2};
+    std::chrono::seconds retryDelay_{firstRetry};
+    Clock::time_point nextRetry_{};
+    Clock::time_point nextSend_{};
     uint64 handler_ = 0;
     uint64 channel_ = 0;
     anyID ownId_ = 0;

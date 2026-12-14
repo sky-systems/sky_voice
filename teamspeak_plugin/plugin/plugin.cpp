@@ -448,14 +448,15 @@ public:
         auto routes = std::make_shared<Mixes>();
         const auto previous = std::atomic_load(&playback);
         std::vector<anyID> targets;
+        std::vector<anyID> missing;
         if (frame.is_object()) {
             for (const auto& peer : frame.at("targets")) {
                 auto id = peer.at(0).get<anyID>();
-                if (id != identity.id && validPeer(id, peer)) targets.push_back(id);
+                if (id != identity.id && validPeer(id, peer, missing)) targets.push_back(id);
             }
             for (const auto& entry : frame.at("mix")) {
                 auto id = entry.at(0).get<anyID>();
-                if (id == identity.id || !validPeer(id, entry)) continue;
+                if (id == identity.id || !validPeer(id, entry, missing)) continue;
                 const int filter = entry.at(5).get<int>();
                 const auto* effect = filterProfile(filter);
                 std::shared_ptr<FilterPlayback> history;
@@ -482,6 +483,8 @@ public:
                 });
             }
         }
+        const auto flood = lastFloodWarning.load();
+        if (!flood || nowMs() - flood >= 10'000) peerSessions.sync(ts3, handler_, missing);
         const auto range = frame.find("range");
         speakingRange = range != frame.end() && range->is_number() ? range->get<double>() : 0.0;
         std::atomic_store(&playback, std::shared_ptr<const Mixes>(std::move(routes)));
@@ -528,13 +531,15 @@ private:
         return custom < effects_.size() ? &effects_[custom] : nullptr;
     }
 
-    bool validPeer(anyID id, const Json& route) const {
+    bool validPeer(anyID id, const Json& route, std::vector<anyID>& missing) const {
         const auto& uid = route.at(1).get_ref<const std::string&>();
         const auto& marker = route.at(2).get_ref<const std::string&>();
         uint64 channel = 0;
-        return peerSessions.matches(id, uid, marker)
-            && ts3.getChannelOfClient(handler_, id, &channel) == ERROR_ok && channel == channel_
-            && peerUid(handler_, id) == uid;
+        if (ts3.getChannelOfClient(handler_, id, &channel) != ERROR_ok || channel != channel_
+            || peerUid(handler_, id) != uid) return false;
+        if (peerSessions.matches(id, uid, marker)) return true;
+        missing.push_back(id);
+        return false;
     }
 
     void releaseRadioInput() {
@@ -589,6 +594,7 @@ void runLink(Link link, std::stop_token stop, VoicePluginCheck& pluginCheck) {
     anyID pairedId = 0;
     unsigned pairedChannelRevision = 0;
     int frameRevision = -1;
+    int64_t reportedActivity = 0;
     auto lastInChannel = nowMs();
     int64_t nextMove = 0;
     bool paused = false;
@@ -622,6 +628,7 @@ void runLink(Link link, std::stop_token stop, VoicePluginCheck& pluginCheck) {
                     pairedId = identity->id;
                     pairedChannelRevision = enteredChannel;
                     frameRevision = -1;
+                    reportedActivity = 0;
                     if (channelRevision.load() != enteredChannel) continue;
                     if (!peerSessions.begin(ts3, link.handler, identity->id, link.channel, link.marker)) {
                         report(link, "session_failed", "Could not start the TeamSpeak plugin session.");
@@ -632,7 +639,11 @@ void runLink(Link link, std::stop_token stop, VoicePluginCheck& pluginCheck) {
                 }
 
                 const bool mic = microphoneEnabled(link.handler);
-                const bool micActive = talking || nowMs() - lastMicActivity.load() < 300;
+                // A short syllable can start and finish while the previous long poll is open.
+                const auto activity = lastMicActivity.load();
+                const bool micActive = talking || (activity != 0
+                    && (activity != reportedActivity || nowMs() - activity < 300));
+                reportedActivity = activity;
                 auto poll = Json{
                     {"action", "poll"}, {"revision", frameRevision},
                     {"status", {mic && micActive, mic, selfInt(link.handler, CLIENT_OUTPUT_MUTED, 1) == 0}}
@@ -647,7 +658,6 @@ void runLink(Link link, std::stop_token stop, VoicePluginCheck& pluginCheck) {
                 if (current && pairedChannelRevision == channelRevision.load()
                     && current->id == pairedId && current->channel == link.channel
                     && current->server == link.serverUid) {
-                    peerSessions.flushReply(ts3, link.handler);
                     frameRevision = response.at("revision").get<int>();
                     audio.apply(response.at("frame"), *current);
                     continue;
@@ -1115,7 +1125,9 @@ SKY_EXPORT void ts3plugin_onClientKickFromChannelEvent(uint64 handler, anyID cli
 SKY_EXPORT void ts3plugin_onTalkStatusChangeEvent(uint64 handler, int status, int, anyID client) {
     if (handler != managedHandler.load()) return;
     anyID own = 0;
-    if (ts3.getClientID(handler, &own) == ERROR_ok && own == client) talking = status == STATUS_TALKING;
+    if (ts3.getClientID(handler, &own) != ERROR_ok || own != client) return;
+    if (status == STATUS_TALKING && managesAudio(handler)) lastMicActivity = nowMs();
+    talking = status == STATUS_TALKING;
 }
 
 SKY_EXPORT void ts3plugin_onEditCapturedVoiceDataEvent(uint64 handler, short* samples, int count,
