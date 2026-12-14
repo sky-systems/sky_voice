@@ -1,5 +1,5 @@
 local resource = GetCurrentResourceName()
-local enabled = GetResourceState("saltychat") ~= "started"
+local enabled = not IsOriginalVoiceResourceStarted("saltychat")
 local published = {}
 local radio_kinds = { "radio", "secondary_radio" }
 local radio_channels = { radio = 0, secondary_radio = 0 }
@@ -35,31 +35,46 @@ function VoiceClient.PublishSaltyRange(distance, selected, modes)
     TriggerEvent("SaltyChat_VoiceRangeChanged", distance, index, count)
 end
 
-local function publish_radio()
-    if not enabled then return end
-    for _, kind in ipairs(radio_kinds) do
-        local channel = radio_channels[kind]
-        if published_channels[kind] ~= channel then
-            published_channels[kind] = channel
-            TriggerEvent("SaltyChat_RadioChannelChanged", channel ~= 0 and tostring(channel) or nil, kind == "radio")
-        end
-    end
-
+function VoiceClient.CompatibilityRadioFrequency(kind)
     local state = VoiceClient.state
-    local receive = state and state.radio_receive
-    local receiving = (not receive or receive.radio) and next(radio_senders.radio) ~= nil
-    local transmitting = radio_channels.radio ~= 0 and state.transmitting == true
-    local secondary = (not receive or receive.secondary_radio) and next(radio_senders.secondary_radio) ~= nil
-    local secondary_transmitting = false
+    local channel = state and not state.error and state[kind]
+    if not channel or channel == 0 then return "0" end
+    return state[kind .. "_frequency"] or tostring(channel)
+end
+
+function VoiceClient.SetCompatibleRadio(kind, frequency)
+    if kind ~= "radio" and kind ~= "secondary_radio" then return false, "unsupported_channel" end
+    if frequency == nil or frequency == false then frequency = "0" end
+    if type(frequency) ~= "number" and type(frequency) ~= "string" then return false, "invalid_setting" end
+    if not VoiceClient.state or VoiceClient.state.error then return false, "not_ready" end
+    TriggerServerEvent("sky_voice:compatibility:radio", kind, frequency)
+    return true
+end
+
+local function publish_radio()
+    local state = VoiceClient.state
+    local receiving = next(radio_senders.radio) ~= nil
+    local secondary = next(radio_senders.secondary_radio) ~= nil
     if state and state.backend == "teamspeak" then
         receiving = state.teamspeak_connected == true and teamspeak_primary_receive
         secondary = state.teamspeak_connected == true and teamspeak_secondary_receive
-        secondary_transmitting = state.secondary_transmitting == true
     end
-    if published.radio_receive == receiving and published.radio_transmit == transmitting
-        and published.secondary_receive == secondary and published.secondary_transmit == secondary_transmitting then return end
-    published.radio_receive, published.radio_transmit = receiving, transmitting
-    published.secondary_receive, published.secondary_transmit = secondary, secondary_transmitting
+    VoiceClient.UpdateMicClickReception(receiving or secondary)
+
+    if not enabled then return end
+    for _, kind in ipairs(radio_kinds) do
+        local frequency = VoiceClient.CompatibilityRadioFrequency(kind)
+        if published_channels[kind] ~= frequency then
+            published_channels[kind] = frequency
+            TriggerEvent("SaltyChat_RadioChannelChanged", frequency ~= "0" and frequency or nil, kind == "radio")
+        end
+    end
+    local transmitting = radio_channels.radio ~= 0 and state and state.transmitting == true or false
+    local secondary_transmitting = radio_channels.secondary_radio ~= 0 and state and state.secondary_transmitting == true or false
+    if published.radio_receiving == receiving and published.radio_transmit == transmitting
+        and published.secondary_receiving == secondary and published.secondary_transmit == secondary_transmitting then return end
+    published.radio_receiving, published.radio_transmit = receiving, transmitting
+    published.secondary_receiving, published.secondary_transmit = secondary, secondary_transmitting
     TriggerEvent("SaltyChat_RadioTrafficStateChanged", receiving, transmitting, secondary, secondary_transmitting)
 end
 
@@ -69,35 +84,36 @@ local function sync_senders(kind, members)
         local id = tonumber(player_src)
         if id and id ~= own_server_id and active then senders[id] = true end
     end
+    local previous = radio_senders[kind]
     radio_senders[kind] = senders
+    for id in pairs(previous) do
+        if not senders[id] then TriggerEvent("sky_voice:compatibility:radioPeer", kind, id, false) end
+    end
+    for id in pairs(senders) do
+        if not previous[id] then TriggerEvent("sky_voice:compatibility:radioPeer", kind, id, true) end
+    end
     publish_radio()
 end
-
-RegisterNetEvent("pma-voice:syncRadioData", function(members)
-    if source ~= 65535 or radio_channels.radio == 0 then return end
-    sync_senders("radio", members)
-end)
 
 local function update_sender(kind, player_src, active)
-    if source ~= 65535 or radio_channels[kind] == 0 then return end
+    if radio_channels[kind] == 0 then return end
     local id = tonumber(player_src)
     if not id or id == own_server_id then return end
+    if (radio_senders[kind][id] == true) == (active == true) then return end
     radio_senders[kind][id] = active and true or nil
+    TriggerEvent("sky_voice:compatibility:radioPeer", kind, id, active == true)
     publish_radio()
 end
 
-RegisterNetEvent("pma-voice:setTalkingOnRadio", function(player_src, active)
-    update_sender("radio", player_src, active)
-end)
-RegisterNetEvent("pma-voice:removePlayerFromRadio", function(player_src)
-    update_sender("radio", player_src, false)
-end)
 RegisterNetEvent("sky_voice:roster", function(kind, room, members)
-    if source ~= 65535 or kind ~= "secondary_radio" or room ~= radio_channels.secondary_radio then return end
+    if source ~= 65535 or not radio_channels[kind] or room ~= radio_channels[kind] then return end
     sync_senders(kind, members)
 end)
 RegisterNetEvent("sky_voice:member", function(kind, room, player_src, active)
-    if kind == "radio" and room == radio_channels.secondary_radio then
+    if source ~= 65535 or kind ~= "radio" then return end
+    if room == radio_channels.radio then
+        update_sender("radio", player_src, active)
+    elseif room == radio_channels.secondary_radio then
         update_sender("secondary_radio", player_src, active)
     end
 end)
@@ -128,6 +144,9 @@ local function update_state()
         local channel = available and state[kind] or 0
         if channel ~= radio_channels[kind] then
             radio_channels[kind] = channel
+            for id in pairs(radio_senders[kind]) do
+                TriggerEvent("sky_voice:compatibility:radioPeer", kind, id, false)
+            end
             radio_senders[kind] = {}
             if channel ~= 0 then own_server_id = GetPlayerServerId(PlayerId()) end
         end
@@ -142,26 +161,48 @@ local function update_state()
     end
 end
 
-exports("GetPluginState", function()
-    return enabled and published.SaltyChat_PluginStateChanged or 0
-end)
+local sound_cues = { mic_click_on = true, mic_click_off = false }
 
-exports("GetVoiceRange", function()
-    return enabled and published.distance or 0.0
-end)
+local salty = {
+    PlaySound = function(name, loop)
+        if type(name) ~= "string" or loop == true then return false, "unsupported_sound" end
+        local active = sound_cues[name:gsub("%.wav$", "")]
+        if active == nil then return false, "unsupported_sound" end
+        local volume = VoiceClient.volumes[active and "click_on" or "click_off"]
+        SendNUIMessage({ action = "sky_voice:radioClick", active = active, volume = volume / 100 })
+        return true
+    end,
+    GetPluginState = function() return enabled and published.SaltyChat_PluginStateChanged or 0 end,
+    GetVoiceRange = function() return enabled and published.distance or 0.0 end,
+    GetRadioChannel = function(primary)
+        local frequency = VoiceClient.CompatibilityRadioFrequency(primary == false and "secondary_radio" or "radio")
+        if enabled and frequency ~= "0" then return frequency end
+    end,
+    GetRadioVolume = function() return VoiceClient.volumes.radio / 100 end,
+    GetRadioSpeaker = function() return VoiceClient.state and VoiceClient.state.radio_speaker == true or false end,
+    GetMicClick = function() return VoiceClient.mic_clicks end,
+    SetRadioChannel = function(frequency, primary)
+        return VoiceClient.SetCompatibleRadio(primary == false and "secondary_radio" or "radio", frequency)
+    end,
+    SetRadioVolume = function(volume)
+        if type(volume) ~= "number" or volume ~= volume then return false, "invalid_setting" end
+        return VoiceClient.SetVolume("radio", math.max(0, math.min(100, volume * 100)))
+    end,
+    SetRadioSpeaker = function(state)
+        if type(state) ~= "boolean" or not VoiceClient.state or VoiceClient.state.backend ~= "teamspeak" then return false end
+        VoiceClient.Request("radio_speaker", state)
+        return true
+    end,
+    SetMicClick = function(state)
+        if type(state) ~= "boolean" then return false, "invalid_setting" end
+        VoiceClient.mic_clicks = state
+        SetResourceKvp("mic_clicks", tostring(state))
+        return true
+    end
+}
 
-exports("GetRadioChannel", function(primary)
-    local channel = radio_channels[primary == false and "secondary_radio" or "radio"]
-    if enabled and channel ~= 0 then return tostring(channel) end
-end)
-
-exports("GetRadioVolume", function()
-    return VoiceClient.volumes.radio / 100
-end)
-
-exports("GetMicClick", function()
-    return VoiceClient.mic_clicks
-end)
+for name, handler in pairs(salty) do exports(name, handler) end
+RegisterVoiceAlias("saltychat", salty)
 
 AddEventHandler("sky_voice:stateChanged", update_state)
 

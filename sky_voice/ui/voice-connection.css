@@ -1,0 +1,292 @@
+/* Both notice layouts share the same colors and troubleshooting content. */
+.voice-connection {
+    position: fixed;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    max-height: 100vh;
+    padding: clamp(0vh, var(--voice-connection-offset, 4vh), 32vh);
+    color: var(--voice-connection-text, var(--white));
+    pointer-events: none;
+}
+
+.voice-connection[data-position^="top"] { align-items: flex-start; }
+.voice-connection[data-position^="center"] { align-items: center; }
+.voice-connection[data-position$="-left"] { justify-content: flex-start; }
+.voice-connection[data-position$="-right"] { justify-content: flex-end; }
+
+.voice-connection-panel {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: .55vh 1.35vh;
+    flex: 0 1 var(--voice-connection-width, 56vh);
+    min-width: 0;
+    max-height: 100%;
+    overflow: hidden;
+    padding: 1.3vh 1.55vh;
+    border: .093vh solid var(--voice-connection-border, var(--line));
+    border-radius: var(--voice-connection-radius, .65vh);
+    background: var(--voice-connection-panel, var(--panel));
+    box-shadow: 0 .65vh 1.8vh rgba(0, 0, 0, .35);
+    overflow-wrap: anywhere;
+}
+
+.voice-connection-header {
+    display: contents;
+}
+
+.voice-connection-symbol {
+    --wave-small: .62vh;
+    --wave-mid: 1.05vh;
+    --wave-tall: 1.65vh;
+    --wave-gap: .17vh;
+    --wave-stroke: .21vh;
+    --break-gap: .38vh;
+    display: flex;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    justify-content: center;
+    align-items: center;
+    align-self: start;
+    gap: var(--break-gap);
+    width: 4.35vh;
+    height: 4.35vh;
+    border-radius: .42vh;
+    color: var(--voice-connection-panel, var(--panel));
+    background: var(--voice-connection-accent, var(--white));
+}
+
+.voice-connection-wave {
+    display: flex;
+    align-items: center;
+    gap: var(--wave-gap);
+}
+
+.voice-connection-wave i,
+.voice-connection-break {
+    width: var(--wave-stroke);
+    border-radius: var(--wave-stroke);
+    background: currentColor;
+}
+
+.voice-connection-wave i { height: var(--wave-small); }
+.voice-connection-wave i:nth-child(2) { height: var(--wave-mid); }
+.voice-connection-wave i:nth-child(3) { height: var(--wave-tall); }
+.voice-connection-wave--quiet { opacity: .42; }
+.voice-connection-wave--quiet i:nth-child(1) { height: var(--wave-mid); }
+.voice-connection-wave--quiet i:nth-child(2) { height: var(--wave-small); }
+.voice-connection-wave--quiet i:nth-child(3) { height: var(--wave-small); }
+.voice-connection-break { height: var(--wave-tall); transform: rotate(24deg); }
+
+.voice-connection-copy, .voice-connection-details {
+    grid-column: 2;
+    min-width: 0;
+}
+
+.voice-connection h2 {
+    margin: 0;
+    color: inherit;
+    font-size: 2vh;
+    font-weight: 680;
+    letter-spacing: -.018vh;
+    line-height: 1.18;
+    text-transform: none;
+}
+
+.voice-connection p, .voice-connection ol {
+    margin: 0;
+    font-size: 1.55vh;
+    line-height: 1.42;
+}
+
+.voice-connection p { color: var(--voice-connection-muted, var(--muted)); }
+.voice-connection h2 + p { margin-top: .5vh; }
+.voice-connection-details { display: grid; gap: .8vh; }
+
+.voice-connection ol {
+    display: grid;
+    gap: .32vh;
+    padding-inline-start: 2vh;
+}
+
+.voice-connection li::marker {
+    color: var(--voice-connection-muted, var(--muted));
+    font-variant-numeric: tabular-nums;
+}
+
+.voice-connection-info {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+    align-items: baseline;
+    gap: .4vh 1.25vh;
+    margin: 0;
+    padding: .8vh 1.05vh;
+    border-radius: .35vh;
+    background: rgba(0, 0, 0, .23);
+    font-size: 1.48vh;
+    line-height: 1.38;
+}
+
+.voice-connection-info dt { color: var(--voice-connection-muted, var(--muted)); }
+.voice-connection-info dd { margin: 0; min-width: 0; font-weight: 650; }
+.voice-connection-info[data-kind="address"] bdi { font-family: Consolas, monospace; }
+
+.voice-connection-lock {
+    display: flex;
+    align-items: center;
+    gap: .8vh;
+}
+
+.voice-connection-lock kbd {
+    flex: none;
+    padding: .18vh .6vh;
+    border: .093vh solid var(--voice-connection-border, var(--line));
+    border-radius: .32vh;
+    color: var(--voice-connection-text, var(--white));
+    font: inherit;
+    font-weight: 650;
+}
+
+.voice-connection[data-mode="fullscreen"] {
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 3vh;
+    background: var(--voice-connection-backdrop, rgba(0, 0, 0, .84));
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    flex-basis: var(--voice-connection-fullscreen-width, var(--voice-connection-width, 96vh));
+    padding: 0;
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-header {
+    display: grid;
+    justify-items: center;
+    gap: 2.1vh;
+    padding: 3.45vh 3.6vh 3.05vh;
+    text-align: center;
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-symbol {
+    --wave-small: .9vh;
+    --wave-mid: 2.15vh;
+    --wave-tall: 4.4vh;
+    --wave-gap: .5vh;
+    --wave-stroke: .43vh;
+    --break-gap: .85vh;
+    grid-column: auto;
+    grid-row: auto;
+    width: auto;
+    height: 4.8vh;
+    color: var(--voice-connection-accent, var(--white));
+    background: transparent;
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-copy { grid-column: auto; }
+
+.voice-connection[data-mode="fullscreen"] h2 {
+    font-size: 4.15vh;
+    letter-spacing: -.085vh;
+    line-height: 1.08;
+    text-wrap: balance;
+}
+
+.voice-connection[data-mode="fullscreen"] h2 + p {
+    max-width: 62vh;
+    margin: 1.05vh auto 0;
+    text-wrap: pretty;
+}
+
+.voice-connection[data-mode="fullscreen"] p,
+.voice-connection[data-mode="fullscreen"] ol { font-size: 1.83vh; }
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-details {
+    grid-column: 1;
+    gap: 1.7vh;
+    width: min(100%, 74vh);
+    justify-self: center;
+    padding: 0 3.6vh 2.8vh;
+}
+
+.voice-connection[data-mode="fullscreen"] ol {
+    justify-self: center;
+    width: fit-content;
+    max-width: min(100%, 62vh);
+    gap: 0;
+    padding: 0;
+    border-top: .093vh solid var(--voice-connection-border, var(--line));
+    list-style: none;
+    counter-reset: voice-connection-step;
+}
+
+.voice-connection[data-mode="fullscreen"] li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 1vh;
+    padding: 1.25vh 0;
+    text-align: start;
+    counter-increment: voice-connection-step;
+}
+
+.voice-connection[data-mode="fullscreen"] li + li {
+    border-top: .093vh solid var(--voice-connection-border, var(--line));
+}
+
+.voice-connection[data-mode="fullscreen"] li:only-child {
+    display: block;
+    text-align: center;
+    text-wrap: pretty;
+}
+
+.voice-connection[data-mode="fullscreen"] li:not(:only-child)::before {
+    content: counter(voice-connection-step);
+    display: grid;
+    place-items: center;
+    width: 2.6vh;
+    height: 2.6vh;
+    border: .093vh solid var(--voice-connection-border, var(--line));
+    border-radius: .38vh;
+    color: var(--voice-connection-accent, var(--white));
+    font-size: 1.5vh;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-info {
+    gap: .55vh 2vh;
+    padding: 1.45vh 1.6vh;
+    border: .093vh solid var(--voice-connection-border, var(--line));
+    border-radius: .42vh;
+}
+
+.voice-connection[data-mode="fullscreen"] .voice-connection-lock {
+    grid-column: 1;
+    justify-content: center;
+    min-width: 0;
+    padding: 1.2vh 2vh;
+    border-top: .093vh solid var(--voice-connection-border, var(--line));
+    font-size: 1.55vh;
+}
+
+@media (max-aspect-ratio: 1/1) {
+    .voice-connection[data-mode="fullscreen"] { padding: 2vh; }
+
+    .voice-connection[data-mode="fullscreen"] .voice-connection-header {
+        gap: 1.65vh;
+        padding: 2.65vh 2.2vh 2.45vh;
+    }
+
+    .voice-connection[data-mode="fullscreen"] h2 { font-size: 3.35vh; }
+
+    .voice-connection[data-mode="fullscreen"] .voice-connection-details {
+        padding: 0 2.2vh 2.2vh;
+    }
+
+    .voice-connection-info { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,8 +1,6 @@
 local storage_key = "server_voice_settings"
 local save_interval = 800
 local last_save = {}
-local default_radio_limit = Config.public_radio_limit
-local saved_radio_limit
 local allow_range_edit = Config.allow_ingame_range_edit ~= false
 
 local function normalize(value, current)
@@ -18,13 +16,6 @@ local function normalize(value, current)
 
     local default_mode = math.tointeger(value.default_mode)
     if not requested[default_mode] then return nil end
-
-    local radio_limit = value.public_radio_limit
-    if radio_limit == nil and current then radio_limit = saved_radio_limit end
-    if radio_limit ~= nil then
-        radio_limit = math.tointeger(radio_limit)
-        if not radio_limit or radio_limit < 0 or radio_limit > Config.max_radio_channel then return nil end
-    end
 
     local modes = {}
     local seen = {}
@@ -71,12 +62,10 @@ local function normalize(value, current)
         if modes[index - 1] and modes[index - 1].distance == mode.distance then return nil end
         if mode.name == default_name then default_mode = index end
     end
-    return { modes = modes, default_mode = default_mode, public_radio_limit = radio_limit, next_mode_id = next_mode_id }
+    return { modes = modes, default_mode = default_mode, next_mode_id = next_mode_id }
 end
 
 local function apply(profile)
-    saved_radio_limit = profile.public_radio_limit
-    profile.public_radio_limit = saved_radio_limit or default_radio_limit
     VoiceSettings = profile
     VoiceRanges.SetModes(profile.modes, profile.default_mode)
 end
@@ -101,16 +90,13 @@ if stored then
         print("[sky_voice] Stored voice settings are invalid. Using config defaults.")
     end
 end
-if persisted and not allow_range_edit then
-    defaults.public_radio_limit = persisted.public_radio_limit
-    persisted = nil
-end
-apply(persisted or defaults)
+apply((allow_range_edit and persisted) or defaults)
 
 RegisterNetEvent("sky_voice:admin:read", function(read_id)
     local player_src = VoiceServer.ConnectedPlayer(source)
     if player_src then
-        local settings = allow_range_edit and IsPlayerAceAllowed(player_src, "sky_voice.admin") and VoiceSettings or false
+        local allowed = IsPlayerAceAllowed(player_src, "sky_voice.admin")
+        local settings = allowed and VoiceSettings or false
         TriggerClientEvent("sky_voice:admin:state", player_src, settings, nil, nil, math.tointeger(read_id))
     end
 end)
@@ -124,7 +110,7 @@ RegisterNetEvent("sky_voice:admin:save", function(request_id, value)
         return
     end
     if not allow_range_edit then
-        TriggerClientEvent("sky_voice:admin:state", player_src, false, request, "range_edit_disabled")
+        TriggerClientEvent("sky_voice:admin:state", player_src, VoiceSettings, request, "range_edit_disabled")
         return
     end
 
@@ -167,9 +153,6 @@ RegisterNetEvent("sky_voice:admin:save", function(request_id, value)
             print(("[sky_voice] Could not apply the new proximity range for player %d."):format(src))
         end
         VoiceServer.Publish(player)
-    end
-    if profile.public_radio_limit < current.public_radio_limit then
-        VoiceServer.RevalidateRadios()
     end
     TriggerClientEvent("sky_voice:admin:state", player_src, profile, request)
 end)

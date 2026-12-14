@@ -33,8 +33,16 @@ def main():
         )
 
     folders = "|".join(RUNTIME_DIRS)
-    manifest_paths = re.findall(rf"""["']((?:{folders})/[^"'*?\r\n]+)["']""", manifest)
-    missing = (set(manifest_paths) - files.keys()) | {name for name, path in files.items() if not path.is_file()}
+    runtime_path = rf"""(?:{folders})/[^"'*?\r\n]+"""
+    referenced = set(re.findall(rf"""["']({runtime_path})["']""", manifest))
+    lazy_lua = re.compile(rf"""\bLoadVoiceModule\(["']({runtime_path})["']\)""")
+    for path in files.values():
+        if path.suffix == ".lua":
+            referenced.update(lazy_lua.findall(path.read_text(encoding="utf-8-sig")))
+
+    # The Node bootstrap loads the session only in TeamSpeak mode.
+    referenced.add("server/teamspeak/session.js")
+    missing = (referenced - files.keys()) | {name for name, path in files.items() if not path.is_file()}
     if missing:
         parser.error("Missing package files: " + ", ".join(sorted(missing)))
 

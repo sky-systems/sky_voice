@@ -1,0 +1,6 @@
+Map artwork packaged for Voice Management.
+Source: Jobs Base frontend/public/img/gtav-map.svg and cayo-perico.svg.
+The mainland geometry also appears in Regynate's GTA V map:
+https://gist.github.com/Regynate/01a82731994e592cbe5d7e1c1b055d33
+The WebP images retain the original geography. Grand Theft Auto V and its map
+artwork belong to their respective rights holders.

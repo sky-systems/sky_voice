@@ -40,7 +40,8 @@ local mute_reason
 
 local function radio_label(channel, label)
     if channel == 0 then return end
-    local detail = channel <= Config.max_radio_channel and tostring(channel) or VoiceText.hud_radio_connected
+    local detail = tostring(channel)
+    if #detail > 8 then detail = VoiceText.hud_radio_connected end
     return label .. " " .. detail
 end
 
@@ -87,6 +88,56 @@ local function watch_range_voice()
     end
 end
 
+if Config.Commands.RangePreview then
+    local preview_until
+    local preview_points
+
+    RegisterCommand(Config.Commands.RangePreview, function()
+        if not range_distance then return end
+        local expires = GetGameTimer() + 3000
+        if preview_until then
+            preview_until = expires
+            return
+        end
+        preview_until = expires
+        if not preview_points then
+            preview_points = {}
+            local segments = 48
+            for index = 0, segments - 1 do
+                local angle = 2.0 * math.pi * index / segments
+                preview_points[index + 1] = vector2(math.cos(angle), math.sin(angle))
+            end
+            preview_points[segments + 1] = preview_points[1]
+        end
+
+        CreateThread(function()
+            local radius
+            local offsets = {}
+            while range_distance and GetGameTimer() < preview_until do
+                if radius ~= range_distance then
+                    radius = range_distance
+                    for index, point in ipairs(preview_points) do
+                        offsets[index] = point * radius
+                    end
+                end
+                local ped = PlayerPedId()
+                if DoesEntityExist(ped) then
+                    local center = GetEntityCoords(ped)
+                    local last = offsets[1]
+                    for index = 2, #offsets do
+                        local next_point = offsets[index]
+                        DrawLine(center.x + last.x, center.y + last.y, center.z,
+                            center.x + next_point.x, center.y + next_point.y, center.z, 255, 255, 255, 180)
+                        last = next_point
+                    end
+                end
+                Wait(0)
+            end
+            preview_until = nil
+        end)
+    end, false)
+end
+
 function VoiceClient.UpdateRangeHud(label, distance)
     if range_label == label and range_distance == distance then return end
     range_label, range_distance = label, distance
@@ -95,7 +146,7 @@ end
 
 local function update_mute_hud(force)
     local state = VoiceClient.state
-    local visible = hud.mute_enabled and state ~= nil and not state.error and state.muted == true
+    local visible = hud.mute_enabled and state ~= nil and not state.error and state.mute_duration ~= nil
     local duration = visible and state.mute_duration or nil
     local reason = visible and state.mute_reason or nil
     if not force and visible == mute_visible and duration == mute_duration and reason == mute_reason then return end

@@ -46,7 +46,7 @@ function link(session, body, reply) {
         session.uid = body.uid;
         session.status = undefined;
         session.online = true;
-        signal("linked", session.src, session.lease, session.id);
+        signal("linked", session.src, session.lease, session.id, session.uid);
     }
     reply(200);
 }
@@ -82,7 +82,7 @@ on(prefix + "request", (src, lease, message) => {
         id = Number.isSafeInteger(request?.id) && request.id > 0 ? request.id : 0;
         if (!session || session.lease !== lease) return send(id, 401, { error: "invalid_connection" });
         const body = request?.body;
-        if (!id || body?.version !== 2 || typeof body.action !== "string" || !Object.hasOwn(handlers, body.action)) {
+        if (!id || body?.version !== 3 || typeof body.action !== "string" || !Object.hasOwn(handlers, body.action)) {
             return send(id, 400, { error: "invalid_protocol" });
         }
         if (session.poll) return send(id, 409, { error: "request_pending" });
@@ -100,7 +100,7 @@ function values(value) {
 }
 
 on(prefix + "frames", (frames) => {
-    for (const [src, lease, targets, incoming, forced] of values(frames)) {
+    for (const [src, lease, targets, incoming, forced, range] of values(frames)) {
         const session = players.get(src);
         if (!session?.online || session.lease !== lease) continue;
 
@@ -114,7 +114,7 @@ on(prefix + "frames", (frames) => {
             const peer = players.get(sender);
             if (peer?.online) mix.push([peer.id, peer.uid, peer.marker, gain, pan, filter]);
         }
-        const frame = { targets: out, mix, force: forced === true };
+        const frame = { targets: out, mix, force: forced === true, range };
         const key = JSON.stringify(frame);
         if (session.key === key && session.frame) continue;
         session.key = key;
@@ -138,11 +138,11 @@ on(prefix + "close", (src, lease) => {
     if (session?.lease === lease) close(session);
 });
 
-on(prefix + "boot", (serverUid, channel, serverAddress) => {
+module.exports = (serverUid, channel) => {
     if (settings) return;
-    if (typeof serverUid !== "string" || !uidPattern.test(serverUid) || !Number.isSafeInteger(channel) || channel < 1
-        || typeof serverAddress !== "string" || !/^[a-zA-Z0-9.:[\]-]{0,253}$/.test(serverAddress)) {
-        console.error("[sky_voice] Set Config.TeamSpeak.ServerUid and ChannelId. ServerAddress is optional.");
+    if (typeof serverUid !== "string" || !uidPattern.test(serverUid) || !Number.isSafeInteger(channel) || channel < 1) {
+        console.error("[sky_voice] Set Config.TeamSpeak.ServerUid and ChannelId.");
+        signal("available", false);
         return;
     }
     const password = GetConvar("sky_voice_ts3_channel_password", "");
@@ -155,7 +155,7 @@ on(prefix + "boot", (serverUid, channel, serverAddress) => {
             if (session.online && now - session.seen > 2800) unlink(session);
         }
     }, 500);
-});
+};
 
 on("onResourceStop", (name) => {
     if (name !== GetCurrentResourceName()) return;

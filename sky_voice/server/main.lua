@@ -9,26 +9,18 @@ local startup_error, startup_error_detail
 
 VoiceServer = { players = players, enhanced = enhanced, teamspeak = teamspeak, legacy = backend == "legacy" }
 
-local original_pma_started = false
-for index = 0, GetNumResources() - 1 do
-    if GetResourceByFindIndex(index) == "pma-voice" and GetResourceState("pma-voice") == "started" then
-        original_pma_started = true
-        break
-    end
-end
-
 if provider ~= "native" and not teamspeak then
     startup_error = "invalid_setting"
-elseif original_pma_started then
+elseif IsOriginalVoiceResourceStarted("pma-voice") then
     startup_error = "voice_conflict"
+elseif IsOriginalVoiceResourceStarted("saltychat") then
+    startup_error, startup_error_detail = "voice_conflict", "saltychat_active"
+elseif IsOriginalVoiceResourceStarted("yaca-voice") then
+    startup_error, startup_error_detail = "voice_conflict", "yaca_active"
 elseif teamspeak then
     local voice_enabled = GetConvar("sv_voiceChat", "false")
     local mumble_enabled = GetConvar("sv_mumble", "false")
-    if GetResourceState("saltychat") == "started" then
-        startup_error, startup_error_detail = "voice_conflict", "saltychat_active"
-    elseif GetResourceState("yaca-voice") == "started" then
-        startup_error, startup_error_detail = "voice_conflict", "yaca_active"
-    elseif enhanced_game and (voice_enabled == "true" or voice_enabled == "1"
+    if enhanced_game and (voice_enabled == "true" or voice_enabled == "1"
         or mumble_enabled == "true" or mumble_enabled == "1") then
         startup_error, startup_error_detail = "voice_conflict", "teamspeak_native_conflict"
     end
@@ -47,7 +39,10 @@ end
 if startup_error then
     print(("[sky_voice] Voice initialization blocked: %s. See the installation README."):format(startup_error_detail or startup_error))
 else
-    if not teamspeak then
+    if enhanced then LoadVoiceModule("server/module/enhanced.lua") end
+    if teamspeak then
+        VoiceServer.teamspeak_error = "not_ready"
+    else
         local bitrate = math.tointeger(Config.VoiceBitrate)
         if bitrate and bitrate >= 16000 and bitrate <= 128000 then
             SetConvarReplicated("voice_inBitrate", tostring(bitrate))
@@ -58,6 +53,7 @@ else
     print(("[sky_voice] Using the %s voice backend."):format(backend))
 end
 
+
 function VoiceServer.ConnectedPlayer(value)
     local player_src = math.tointeger(value)
     if player_src and player_src > 0 and GetPlayerName(player_src) then
@@ -67,14 +63,16 @@ end
 
 function VoiceServer.ProximityDistance(player, mode)
     local megaphone = player.megaphone
-    return player.proximity_override or (megaphone and megaphone.distance) or VoiceRanges.modes[mode or player.mode].distance
+    local amplified_distance = megaphone and not megaphone.speaker_group and megaphone.distance
+    return player.proximity_override or amplified_distance or VoiceRanges.modes[mode or player.mode].distance
 end
 
 function VoiceServer.ApplyProximity(player, mode, bucket)
     if not enhanced then return true end
     local src = player.source
     return EnhancedVoice.SetProximity(
-        src, bucket or GetPlayerRoutingBucket(src), VoiceServer.ProximityDistance(player, mode), player.muted
+        src, bucket or GetPlayerRoutingBucket(src), player.proximity_room, VoiceServer.ProximityDistance(player, mode),
+        player.muted, player.deafened
     )
 end
 
@@ -82,39 +80,35 @@ function VoiceServer.StartupError()
     return startup_error
 end
 
-local function set_radio_receive(player, slot, enabled)
-    if enhanced then return EnhancedVoice.SetRadioReceive(player, slot, enabled) end
-    if not teamspeak then return "unsupported_backend" end
-    if (slot ~= "radio" and slot ~= "secondary_radio") or type(enabled) ~= "boolean" then return "invalid_setting" end
-    player[slot .. "_deaf"] = not enabled
-end
-
 local function snapshot(player)
     local mode = player and player.mode or VoiceRanges.default_mode
     local mute = player and player.mute_info
     local megaphone = player and player.megaphone
-    local radio_receive
-    if player and (teamspeak or (enhanced and EnhancedVoice.radio_receive_supported)) then
-        radio_receive = { radio = not player.radio_deaf, secondary_radio = not player.secondary_radio_deaf }
-    end
     return {
         backend = backend,
         teamspeak_connected = teamspeak and player and player.teamspeak_id ~= nil or nil,
         teamspeak_legacy = teamspeak and not enhanced_game or nil,
+        teamspeak_error = VoiceServer.teamspeak_error,
         call_speaker = player and player.call_speaker == true or nil,
+        radio_speaker = player and player.radio_speaker == true or nil,
         mode = mode,
         mode_name = VoiceRanges.modes[mode].name,
         radio = player and player.radio and player.radio.id or 0,
         secondary_radio = player and player.secondary_radio and player.secondary_radio.id or 0,
-        radio_receive = radio_receive,
+        radio_frequency = player and player.radio and player.radio.frequency,
+        secondary_radio_frequency = player and player.secondary_radio and player.secondary_radio.frequency,
         call = player and player.call and player.call.id or 0,
         call_muted = player and player.call and player.call.members[player.source] == false or false,
         transmitting = player and player.transmitting or false,
-        secondary_transmitting = teamspeak and player and player.secondary_transmitting == true or nil,
+        secondary_transmitting = player and player.secondary_transmitting == true or false,
+        dead = player and player.dead or false,
+        death_voice = player and player.death_voice,
+        deafened = player and player.deafened or false,
         muted = player and player.muted or false,
         mute_duration = mute and mute.duration,
         mute_reason = mute and mute.reason,
         megaphone = megaphone and (megaphone.name or "custom"),
+        megaphone_effect = megaphone and megaphone.effect,
         megaphone_station = megaphone and megaphone.station,
         interactive_station = megaphone and megaphone.owner == resource and megaphone.station or nil,
         bucket = player and player.bucket,
@@ -129,6 +123,7 @@ function VoiceServer.Publish(player, request_id, failure)
     local state = snapshot(player)
     VoiceServer.PublishPma(player, state)
     TriggerClientEvent("sky_voice:state", player.source, state, request_id, failure)
+    VoiceServer.PublishCompatibility(player, state)
 end
 
 function VoiceServer.GetOrJoin(player_src, preferred_mode)
@@ -146,13 +141,14 @@ function VoiceServer.GetOrJoin(player_src, preferred_mode)
     if not ok then return nil, failure end
 
     players[player_src] = player
+    if VoiceServer.RefreshDeathState then VoiceServer.RefreshDeathState(player, true) end
     return player
 end
 
 function VoiceServer.RequestChannel(player, kind, value, request_id)
     local failure
-    if kind == "radio" then
-        failure = VoiceServer.JoinRadio(player, tonumber(value), false)
+    if kind == "radio" or kind == "secondary_radio" then
+        failure = VoiceServer.JoinRadio(player, tonumber(value), kind == "secondary_radio")
     else
         failure = VoiceServer.RequestCall(player, value)
     end
@@ -172,7 +168,7 @@ local function set_mode(player, mode)
     player.mode = mode
 end
 
-RegisterNetEvent("sky_voice:ready", function(preferred_mode, radio_receive)
+RegisterNetEvent("sky_voice:ready", function(preferred_mode)
     local player_src = VoiceServer.ConnectedPlayer(source)
     if not player_src then return end
     local player, failure = VoiceServer.GetOrJoin(player_src, preferred_mode)
@@ -188,10 +184,6 @@ RegisterNetEvent("sky_voice:ready", function(preferred_mode, radio_receive)
     if not player.last_sync then
         local mode = VoiceRanges.mode_indices[preferred_mode] or math.tointeger(preferred_mode)
         if VoiceRanges.modes[mode] and mode ~= player.mode then set_mode(player, mode) end
-        if (enhanced or teamspeak) and type(radio_receive) == "table" then
-            set_radio_receive(player, "radio", radio_receive.radio)
-            set_radio_receive(player, "secondary_radio", radio_receive.secondary_radio)
-        end
     end
     player.last_sync = now
     TriggerClientEvent("sky_voice:profile", player_src, VoiceSettings)
@@ -212,8 +204,19 @@ RegisterNetEvent("sky_voice:settings", function(request_id, kind, value)
     end
     player.last_setting = now
 
-    if kind == "radio" or kind == "call" then
+    if kind == "radio" or kind == "secondary_radio" or kind == "call" then
         VoiceServer.RequestChannel(player, kind, value, request_id)
+        return
+    end
+
+    if kind == "radio_speaker" and type(value) == "boolean" then
+        local handler = VoiceServer.SetPlayerRadioSpeaker
+        local failure = "unsupported_backend"
+        if handler then
+            local ok, reason = handler(player.source, value)
+            if ok then failure = nil else failure = reason end
+        end
+        VoiceServer.Publish(player, request_id, failure)
         return
     end
 
@@ -224,11 +227,11 @@ RegisterNetEvent("sky_voice:settings", function(request_id, kind, value)
             return
         end
     end
-    if kind == "radio_receive" and type(value) == "table" then
-        VoiceServer.Publish(player, request_id, set_radio_receive(player, value.slot, value.enabled))
-        return
-    end
     VoiceServer.Publish(player, request_id, "invalid_setting")
+end)
+
+exports("getCapabilities", function()
+    return VoiceCapabilities.Read(backend, startup_error or VoiceServer.teamspeak_error)
 end)
 
 exports("getPlayerVoiceState", function(value)
@@ -264,12 +267,7 @@ AddEventHandler("playerDropped", function()
     VoiceServer.LeaveSecondaryRadio(player)
     VoiceChannels.Move(player, "radio", nil, 0)
     VoiceChannels.Move(player, "call", nil, 0)
+    VoiceServer.PublishCompatibility(player, snapshot(player))
     if enhanced then EnhancedVoice.LeaveProximity(player_src) end
     players[player_src] = nil
-end)
-
-AddEventHandler("onResourceStop", function(name)
-    if name == resource and enhanced and not startup_error then
-        EnhancedVoice.Stop()
-    end
 end)

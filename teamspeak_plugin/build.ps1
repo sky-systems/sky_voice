@@ -22,15 +22,24 @@ $destination = New-Item -ItemType Directory -Path $Output -Force
 $buildName = "sky_voice-$([guid]::NewGuid().ToString('N'))"
 $buildDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) $buildName)
 $dll = Join-Path $buildDir.FullName 'sky_voice_win64.dll'
+$installer = Join-Path $buildDir.FullName 'sky_voice_update.exe'
 
 try {
     $compilerArgs = @(
         'c++', '-std=c++20', '-fexperimental-library', '-target', 'x86_64-windows-gnu', '-shared', '-O2', '-s'
         '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', ('-DSKY_VOICE_VERSION=' + $releaseVersion), '-I', (Join-Path $Sdk 'include'), '-I', $JsonInclude
-        (Join-Path $PSScriptRoot 'plugin/plugin.cpp'), '-o', $dll, '-lws2_32', '-lbcrypt', '-lcrypt32'
+        (Join-Path $PSScriptRoot 'plugin/plugin.cpp'), '-o', $dll, '-lws2_32', '-lbcrypt', '-lcrypt32', '-luser32', '-lgdi32', '-lshell32', '-lwinhttp'
     )
     & $Zig @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw 'Win64 plugin compilation failed.' }
+
+    $installerArgs = @(
+        'c++', '-std=c++20', '-target', 'x86_64-windows-gnu', '-Wl,--subsystem,windows', '-municode', '-O2', '-s'
+        '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX'
+        (Join-Path $PSScriptRoot 'update_installer.cpp'), '-o', $installer, '-lrstrtmgr', '-luser32', '-lshell32'
+    )
+    & $Zig @installerArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Win64 update installer compilation failed.' }
 
     $header = [IO.BinaryReader]::new([IO.File]::OpenRead($dll))
     try {
@@ -55,6 +64,9 @@ try {
         try {
             $entries = @{
                 'plugins/sky_voice_win64.dll' = $dll
+                'plugins/sky_voice_win64/sky_voice_update.exe' = $installer
+                'plugins/sky_voice_win64/menu.png' = (Join-Path $PSScriptRoot 'assets/menu.png')
+                'plugins/sky_voice_win64/menu-light.png' = (Join-Path $PSScriptRoot 'assets/menu-light.png')
                 'LICENSE' = (Join-Path $root 'LICENSE')
                 'NOTICE' = (Join-Path $PSScriptRoot 'NOTICE')
             }
@@ -73,7 +85,7 @@ try {
     }
     Get-Item -LiteralPath $package
 } finally {
-    foreach ($name in @('sky_voice_win64.dll', 'sky_voice_win64.pdb', 'plugin.lib')) {
+    foreach ($name in @('sky_voice_win64.dll', 'sky_voice_win64.pdb', 'plugin.lib', 'sky_voice_update.exe', 'sky_voice_update.pdb')) {
         $file = Join-Path $buildDir.FullName $name
         if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
     }

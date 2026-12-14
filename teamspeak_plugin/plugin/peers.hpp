@@ -35,6 +35,7 @@ public:
             channel_ = channel;
             marker_ = marker;
             peers_.clear();
+            replyPending_ = false;
             pluginId = pluginId_;
             message = std::string(announcePrefix) + std::string(marker);
         }
@@ -88,6 +89,28 @@ public:
         return it != peers_.end() && it->second.uid == uid && it->second.marker == marker;
     }
 
+    void flushReply(const TS3Functions& ts3, uint64 handler) {
+        std::string pluginId, reply;
+        uint64 channel;
+        anyID own;
+        {
+            std::lock_guard lock(mutex_);
+            const auto now = Clock::now();
+            if (handler != handler_ || !replyPending_ || now < nextReply_) return;
+            replyPending_ = false;
+            nextReply_ = now + std::chrono::seconds(1);
+            pluginId = pluginId_;
+            reply = std::string(replyPrefix) + marker_;
+            channel = channel_;
+            own = ownId_;
+        }
+        uint64 current = 0;
+        if (ts3.getChannelOfClient(handler, own, &current) == ERROR_ok && current == channel) {
+            ts3.sendPluginCommand(handler, pluginId.c_str(), reply.c_str(),
+                                  PluginCommandTarget_CURRENT_CHANNEL, nullptr, nullptr);
+        }
+    }
+
     void receive(const TS3Functions& ts3, uint64 handler, anyID peer, std::string_view uid, std::string_view message) {
         const bool announced = message.starts_with(announcePrefix);
         const bool leaving = message.starts_with(leavePrefix);
@@ -98,8 +121,6 @@ public:
 
         uint64 channel = 0;
         if (ts3.getChannelOfClient(handler, peer, &channel) != ERROR_ok) return;
-        std::string pluginId;
-        std::string reply;
         bool changed;
         {
             std::lock_guard lock(mutex_);
@@ -114,18 +135,10 @@ public:
                 observed.uid = uid;
                 observed.marker = message;
 
-                const auto now = Clock::now();
-                if (announced && now - observed.lastReply >= std::chrono::seconds(1)) {
-                    observed.lastReply = now;
-                    pluginId = pluginId_;
-                    reply = std::string(replyPrefix) + marker_;
-                }
+                if (announced) replyPending_ = true;
             }
         }
         if (changed) ts3.requestInfoUpdate(handler, PLUGIN_CLIENT, peer);
-        if (reply.empty()) return;
-        const anyID target[] = { peer, 0 };
-        ts3.sendPluginCommand(handler, pluginId.c_str(), reply.c_str(), PluginCommandTarget_CLIENT, target, nullptr);
     }
 
 private:
@@ -138,17 +151,19 @@ private:
         handler_ = 0;
         marker_.clear();
         peers_.clear();
+        replyPending_ = false;
     }
 
     struct Peer {
         std::string uid;
         std::string marker;
-        Clock::time_point lastReply{};
     };
 
     mutable std::mutex mutex_;
     std::string pluginId_;
     std::string marker_;
+    bool replyPending_ = false;
+    Clock::time_point nextReply_{};
     uint64 handler_ = 0;
     uint64 channel_ = 0;
     anyID ownId_ = 0;

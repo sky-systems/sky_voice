@@ -13,7 +13,9 @@ end
 function VoiceServer.PublishPma(player, state)
     local last = player.pma
     if last and state.radio == last.radio and state.call == last.call
-        and state.muted == last.muted and state.transmitting == last.transmitting then return end
+        and state.muted == last.muted and state.transmitting == last.transmitting
+        and (not VoiceServer.legacy or ((state.megaphone ~= nil) == (last.megaphone ~= nil)
+            and state.megaphone_effect == last.megaphone_effect)) then return end
 
     local bag = Player(player.source).state
     if not last then
@@ -32,6 +34,12 @@ function VoiceServer.PublishPma(player, state)
     end
     if state.muted ~= last.muted then bag:set("muted", state.muted, true) end
     if state.transmitting ~= last.transmitting then bag:set("radioActive", state.transmitting, true) end
+    if VoiceServer.legacy and (state.megaphone ~= nil) ~= (last.megaphone ~= nil) then
+        bag:set("sky_voice:megaphone", state.megaphone and true or nil, true)
+    end
+    if VoiceServer.legacy and state.megaphone_effect ~= last.megaphone_effect then
+        bag:set("sky_voice:megaphoneEffect", state.megaphone_effect, true)
+    end
     player.pma = state
 end
 
@@ -45,7 +53,8 @@ end
 local function player_request(kind, channel)
     local player = VoiceServer.players[tonumber(source)]
     local id = tonumber(channel)
-    if not player or not id or not (id >= 0 and id <= 2147483647) then return end
+    if not player or not id or id < 0 or not (id < math.huge)
+        or (kind == "call" and id > 2147483647) then return end
 
     local pending_key = "pma_pending_" .. kind
     local pending = player[pending_key]
@@ -77,7 +86,7 @@ RegisterNetEvent("pma-voice:setPlayerCall", function(channel) player_request("ca
 local function add_channel_check(channel, callback)
     local owner = GetInvokingResource()
     channel = tonumber(channel)
-    if not owner or not channel or not (channel > 0 and channel <= Config.max_radio_channel)
+    if not owner or not VoiceServer.IsRadioFrequency(channel)
         or (type(callback) ~= "function" and not (type(callback) == "table" and callback.__cfx_functionReference)) then
         return false, "invalid_setting"
     end
@@ -89,7 +98,6 @@ local function remove_channel_check(channel)
     local check = VoiceServer.radio_checks[key]
     if check and check.owner == GetInvokingResource() then
         VoiceServer.radio_checks[key] = nil
-        VoiceServer.RevalidateRadios()
     end
 end
 
@@ -147,17 +155,18 @@ AddEventHandler("onResourceStop", function(name)
             bag:set("radioActive", false, true)
             bag:set("muted", false, true)
             bag:set("proximity", {}, true)
-            if VoiceServer.legacy then MumbleSetPlayerMuted(src, false) end
+            if VoiceServer.legacy then
+                bag:set("sky_voice:megaphone", nil, true)
+                bag:set("sky_voice:megaphoneEffect", nil, true)
+                MumbleSetPlayerMuted(src, false)
+            end
         end
         return
     end
     if radio_name and radio_name.owner == name then radio_name = nil end
-    local changed
     for channel, check in pairs(VoiceServer.radio_checks) do
         if check.owner == name then
             VoiceServer.radio_checks[channel] = nil
-            changed = true
         end
     end
-    if changed then VoiceServer.RevalidateRadios() end
 end)

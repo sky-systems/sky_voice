@@ -13,7 +13,7 @@
 
 namespace sky {
 using Json = nlohmann::json;
-constexpr unsigned protocolVersion = 2;
+constexpr unsigned protocolVersion = 3;
 
 class Transport {
 public:

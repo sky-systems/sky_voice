@@ -3,13 +3,17 @@ local custom_limit = VoiceRanges.max_custom_distance
 local stations = VoiceStations
 local resource = GetCurrentResourceName()
 local active = {}
+local watched = {}
 local occupied = {}
+local occupied_groups = {}
 local temporary_stations = {}
 local next_station_id = 0
 local checking = false
 
 local function release_station(megaphone)
-    if megaphone and megaphone.slot then occupied[megaphone.slot] = nil end
+    if not megaphone then return end
+    if megaphone.slot then occupied[megaphone.slot] = nil end
+    if megaphone.speaker_slot then occupied_groups[megaphone.speaker_slot] = nil end
 end
 
 local function apply(player, megaphone, bucket)
@@ -36,7 +40,9 @@ local function apply(player, megaphone, bucket)
 
     release_station(previous)
     if megaphone and megaphone.slot then occupied[megaphone.slot] = player end
+    if megaphone and megaphone.speaker_slot then occupied_groups[megaphone.speaker_slot] = player end
     active[src] = megaphone and player or nil
+    watched[src] = megaphone and (megaphone.slot or megaphone.use) and player or nil
     VoiceServer.Publish(player)
     return ok, failure
 end
@@ -51,22 +57,37 @@ local function at_station(src, station)
     return position and #(position - station.position) <= station.radius
 end
 
-local function watch_stations()
-    if checking or not next(occupied) then return end
+local function can_continue(player, megaphone)
+    local use = megaphone.use
+    if use then
+        return not player.muted and (not VoiceServer.teamspeak or player.teamspeak_id) and use.check(player, use.reference)
+    end
+    local station = stations[megaphone.station]
+    return station and (not megaphone.speaker_group or not player.muted) and at_station(player.source, station)
+end
+
+local function watch_megaphones()
+    if checking then return end
     checking = true
     CreateThread(function()
-        while next(occupied) do
+        local batch = {}
+        while next(watched) do
             Wait(500)
-            for _, player in pairs(occupied) do
+            -- Inventory providers can yield during access checks.
+            for _, player in pairs(watched) do batch[#batch + 1] = player end
+            for index = 1, #batch do
+                local player = batch[index]
+                batch[index] = nil
                 local src = player.source
-                local megaphone = player.megaphone
-                if VoiceServer.players[src] ~= player then
-                    release_station(megaphone)
-                    if active[src] == player then active[src] = nil end
-                else
-                    local bucket = GetPlayerRoutingBucket(src)
-                    if bucket ~= megaphone.bucket or not at_station(src, stations[megaphone.station]) then
-                        apply(player, nil, bucket)
+                if watched[src] == player then
+                    local megaphone = player.megaphone
+                    if VoiceServer.players[src] ~= player then
+                        release_station(megaphone)
+                        active[src], watched[src] = nil, nil
+                    elseif GetPlayerRoutingBucket(src) ~= megaphone.bucket or not can_continue(player, megaphone) then
+                        if VoiceServer.players[src] == player and player.megaphone == megaphone then
+                            apply(player, nil, GetPlayerRoutingBucket(src))
+                        end
                     end
                 end
             end
@@ -77,14 +98,14 @@ end
 
 function VoiceServer.ReleaseMegaphoneOnBucketChange(player, bucket)
     local megaphone = player.megaphone
-    if megaphone and megaphone.station and megaphone.bucket ~= bucket then
+    if megaphone and (megaphone.station or megaphone.use) and megaphone.bucket ~= bucket then
         apply(player, nil, bucket)
         return true
     end
     return false
 end
 
-local function set_megaphone(value, selection, station_name, owner)
+local function set_megaphone(value, selection, station_name, owner, use)
     local src = VoiceServer.ConnectedPlayer(value)
     if not src or not owner then return false, "invalid_setting" end
     if selection == false then selection = nil end
@@ -92,33 +113,44 @@ local function set_megaphone(value, selection, station_name, owner)
 
     local player = VoiceServer.players[src]
     local current = player and player.megaphone
-    if current and current.owner ~= owner then return false, "megaphone_busy" end
+    if current and (current.owner ~= owner or (current.use and (not use or current.use.kind ~= use.kind))) then
+        return false, "megaphone_busy"
+    end
 
-    local bucket, slot
+    local bucket, slot, speaker_group, speaker_slot
+    if station_name or use then bucket = GetPlayerRoutingBucket(src) end
     if station_name then
         local station = stations[station_name]
         if not station then return false, "megaphone_station" end
 
-        bucket = GetPlayerRoutingBucket(src)
         if (station.bucket ~= nil and station.bucket ~= bucket) or not at_station(src, station) then
             return false, "megaphone_station_range"
         end
         slot = ("%s:%d"):format(station_name, bucket)
         if occupied[slot] and occupied[slot] ~= player then return false, "megaphone_station_busy" end
+        if VoiceServer.teamspeak and station.speaker_group then
+            if player and player.muted then return false, "muted" end
+            speaker_group = station.speaker_group
+            speaker_slot = ("%s:%d"):format(speaker_group, bucket)
+            if occupied_groups[speaker_slot] and occupied_groups[speaker_slot] ~= player then
+                return false, "megaphone_station_busy"
+            end
+        end
         selection = station.profile
     end
 
-    local name, distance
+    local name, distance, effect
     if type(selection) == "number" then
         if not (selection >= 0.5 and selection <= custom_limit) then return false, "megaphone_range" end
         distance = selection + 0.0
     elseif selection ~= nil or station_name then
         local profile = type(selection) == "string" and config.Profiles[selection]
         if not profile then return false, "megaphone_profile" end
-        name, distance = selection, profile.distance + 0.0
+        name, distance, effect = selection, profile.distance + 0.0, profile.effect
     end
     if (current and current.name) == name and (current and current.distance) == distance
-        and (current and current.slot) == slot then
+        and (current and current.slot) == slot
+        and (current and current.use and current.use.reference) == (use and use.reference) then
         return true
     end
 
@@ -131,14 +163,33 @@ local function set_megaphone(value, selection, station_name, owner)
     local megaphone = distance and {
         name = name,
         distance = distance,
+        effect = effect,
         owner = owner,
         station = station_name,
         slot = slot,
-        bucket = bucket
+        speaker_group = speaker_group,
+        speaker_slot = speaker_slot,
+        bucket = bucket,
+        use = use
     }
     local ok, failure = apply(player, megaphone, bucket)
-    if ok and slot then watch_stations() end
+    if ok and (slot or use) then watch_megaphones() end
     return ok, failure
+end
+
+function VoiceServer.SetPortableMegaphone(player, kind, profile, check, reference)
+    if VoiceServer.players[player.source] ~= player then return false, "not_ready" end
+    local current = player.megaphone
+    if not profile then
+        if current and current.use and current.use.kind == kind then return apply(player, nil) end
+        return true
+    end
+    if current and (kind ~= "item" or not current.use or current.use.kind ~= kind) then
+        return false, "megaphone_busy"
+    end
+    if player.muted then return false, "muted" end
+    if VoiceServer.teamspeak and not player.teamspeak_id then return false, "not_ready" end
+    return set_megaphone(player.source, profile, nil, resource, { kind = kind, check = check, reference = reference })
 end
 
 exports("setPlayerMegaphone", function(value, selection)
@@ -194,6 +245,7 @@ exports("getMegaphoneStations", function()
             radius = station.radius,
             bucket = station.bucket,
             profile = station.profile,
+            speaker_group = station.speaker_group,
             interact = station.interact
         }
     end
@@ -205,7 +257,7 @@ AddEventHandler("playerDropped", function()
     local player = active[src]
     if not player then return end
     release_station(player.megaphone)
-    active[src] = nil
+    active[src], watched[src] = nil, nil
 end)
 
 AddEventHandler("onResourceStop", function(name)

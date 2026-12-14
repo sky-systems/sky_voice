@@ -1,8 +1,6 @@
 "use strict";
 
-(() => {
-    if (typeof GetParentResourceName !== "function") return;
-
+export const setActive = (() => {
     const resource = GetParentResourceName();
     const bridge = "ws://127.0.0.1:30129/sky-voice";
     const pluginStatuses = new Set([
@@ -119,9 +117,6 @@
 
     window.addEventListener("message", ({ data }) => {
         switch (data?.action) {
-            case "sky_voice:teamspeak:discover":
-                setActive(data.active === true);
-                break;
             case "sky_voice:teamspeak:bootstrap":
                 if (active && link?.id === data.connection && link.socket.readyState === WebSocket.OPEN) {
                     link.start(data.details);
@@ -140,4 +135,5 @@
         }
     });
     window.addEventListener("pagehide", () => setActive(false));
+    return setActive;
 })();

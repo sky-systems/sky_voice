@@ -1,17 +1,36 @@
 local radios = {}
+local named_radios = {}
+local next_named_radio = 0
+
+function VoiceServer.InvalidateRadioCoverage()
+    for _, room in pairs(radios) do room.coverage = nil end
+end
+
+local function remove_named_radio(room)
+    named_radios[room.frequency] = nil
+end
+
+function VoiceServer.CompatibleFrequency(value)
+    if value == nil or value == false or value == "" then return 0 end
+    if type(value) == "number" or type(value) == "string" then
+        local number = tonumber(value)
+        if number then
+            if number == 0 or VoiceServer.IsRadioFrequency(number) then return math.tointeger(number) or number end
+            return nil
+        end
+    end
+    if type(value) == "string" and #value <= 64 and not value:find("%c") then
+        return value:match("^%s*(%S.-)%s*$")
+    end
+end
+
+function VoiceServer.RadioFrequency(room)
+    return room and (room.frequency or tostring(room.id)) or "0"
+end
 
 exports("setRadioChannelMode", function(channel, mode, distance)
     return VoiceChannels.SetRoomMode(radios[tonumber(channel)], mode, distance)
 end)
-
-local function notify_listener(room, src, present)
-    if VoiceServer.enhanced or not next(room.members) then return end
-    local payload = msgpack.pack_args("radio", room.id, src, present)
-    local size = #payload
-    for member in pairs(room.members) do
-        TriggerClientEventInternal("sky_voice:member", member, payload, size)
-    end
-end
 
 function VoiceServer.LeaveSecondaryRadio(player)
     local room = player.secondary_radio
@@ -26,9 +45,8 @@ function VoiceServer.LeaveSecondaryRadio(player)
     if room.members[src] == nil then
         if VoiceServer.enhanced then
             RemovePlayerFromVoiceChannel(room.channel, src)
-        else
-            notify_listener(room, src)
         end
+        VoiceChannels.Notify(room, src, nil, false, true)
     end
     VoiceChannels.DeleteIfEmpty(room)
 end
@@ -43,137 +61,160 @@ local function join_secondary(player, channel)
 
     local room = VoiceChannels.GetOrCreate("radio", radios, channel)
     if not room then return "capacity" end
+    if VoiceServer.enhanced and not EnhancedVoice.JoinRoom(player, room, true) then
+        VoiceChannels.DeleteIfEmpty(room)
+        return "not_ready"
+    end
     VoiceServer.LeaveSecondaryRadio(player)
     room.listeners = room.listeners or {}
-    room.listeners[player.source] = true
+    room.listeners[player.source] = false
     player.secondary_radio = room
-    if VoiceServer.enhanced then
-        EnhancedVoice.JoinRoom(player, room, "secondary_radio", true)
+    VoiceChannels.Notify(room, player.source, false, true, true)
+end
+
+function VoiceServer.IsRadioFrequency(channel)
+    return type(channel) == "number" and channel > 0 and channel < math.huge
+end
+
+function VoiceServer.JoinRadio(player, channel, secondary, compatible)
+    if compatible then
+        channel = VoiceServer.CompatibleFrequency(channel)
+    elseif channel == 0 or VoiceServer.IsRadioFrequency(channel) then
+        channel = math.tointeger(channel) or channel
     else
-        notify_listener(room, player.source, false)
+        channel = nil
     end
-end
+    if channel == nil then return "invalid_setting" end
+    local frequency = type(channel) == "string" and channel or nil
+    local room_id = frequency and named_radios[frequency] or (not frequency and channel or nil)
+    if VoiceServer.CompatibilityAllowsRadio and not VoiceServer.CompatibilityAllowsRadio(player.source, channel) then
+        return "radio_denied"
+    end
 
-local function can_join(player_src, channel, check)
-    if channel == 0 then return true end
-    if check then
-        local ok, allowed = pcall(check.callback, player_src)
-        return ok and allowed and VoiceServer.radio_checks[channel] == check
-    end
-    return channel <= VoiceSettings.public_radio_limit
-        or (Config.allow_radio_ace == true and IsPlayerAceAllowed(player_src, "sky_voice.radio." .. tostring(channel)))
-end
-
-function VoiceServer.JoinRadio(player, channel, trusted, secondary)
-    local limit = trusted and 2147483647 or Config.max_radio_channel
-    if not channel or not (channel == 0 or (channel >= 0.001 and channel <= limit)) then
-        return "invalid_setting"
-    end
-    channel = math.tointeger(channel) or channel
     local kind = secondary and "secondary_radio" or "radio"
     local old_room = player[kind]
     local check = VoiceServer.radio_checks[channel]
-    if (not trusted or check) and not can_join(player.source, channel, check) then
-        return "radio_denied"
+    if check then
+        local ok, allowed = pcall(check.callback, player.source)
+        if not ok or not allowed or VoiceServer.radio_checks[channel] ~= check then return "radio_denied" end
     end
     local name
-    if not secondary and channel ~= 0 and not (old_room and old_room.id == channel) then
+    if not secondary and room_id ~= 0 and not (old_room and old_room.id == room_id) then
         name = VoiceServer.GetRadioName(player.source)
     end
     if VoiceServer.players[player.source] ~= player or player[kind] ~= old_room
         or VoiceServer.radio_checks[channel] ~= check then
         return "slow_down"
     end
-    if not trusted and not check and not can_join(player.source, channel) then return "radio_denied" end
-    if secondary then return join_secondary(player, channel) end
+    if VoiceServer.CompatibilityAllowsRadio and not VoiceServer.CompatibilityAllowsRadio(player.source, channel) then
+        return "radio_denied"
+    end
+    if frequency then
+        room_id = named_radios[frequency]
+        if not room_id then
+            next_named_radio = next_named_radio - 1
+            room_id = next_named_radio
+        end
+    end
 
-    local moved, failure = VoiceChannels.Move(player, "radio", radios, channel, name)
-    if moved then
-        player.radio_assigned = trusted and channel ~= 0
-        if player.secondary_radio and player.radio == player.secondary_radio then
+    local failure
+    if secondary then
+        failure = join_secondary(player, room_id)
+    else
+        local moved
+        moved, failure = VoiceChannels.Move(player, "radio", radios, room_id, name)
+        if moved and player.secondary_radio and player.radio == player.secondary_radio then
             VoiceServer.LeaveSecondaryRadio(player)
         end
+    end
+    local room = frequency and radios[room_id]
+    if room and not room.frequency then
+        named_radios[frequency] = room_id
+        room.frequency = frequency
+        room.on_empty = remove_named_radio
     end
     return failure
 end
 
-function VoiceServer.RevalidateRadios()
-    for src, player in pairs(VoiceServer.players) do
-        if player.radio and not player.radio_assigned and not VoiceServer.radio_checks[player.radio.id]
-            and not can_join(src, player.radio.id) then
-            VoiceChannels.Move(player, "radio", radios, 0)
-            VoiceServer.Publish(player)
-            VoiceChannels.SendRoster(player, "radio")
-        end
+local function change_transmission(player, room, active, secondary)
+    if secondary then
+        player.secondary_transmitting = active or nil
+        room.listeners[player.source] = active
+    else
+        player.transmitting = active
+        room.members[player.source] = active
+    end
+    if VoiceServer.enhanced then
+        SetPlayerMutedInVoiceChannel(room.channel, player.source, player.muted or not active)
+    end
+end
+
+function VoiceServer.StopRadio(player)
+    if player.transmitting then
+        change_transmission(player, player.radio, false)
+        VoiceChannels.Notify(player.radio, player.source, false)
+    end
+    if player.secondary_transmitting then
+        change_transmission(player, player.secondary_radio, false, true)
+        VoiceChannels.Notify(player.secondary_radio, player.source, false, false, true)
     end
 end
 
 function VoiceServer.SetRadioTalking(player, active, secondary)
-    if secondary then
-        if not VoiceServer.teamspeak or not player or not player.secondary_radio
-            or ((player.secondary_transmitting == true) == active) then return end
-        if active and (not player.teamspeak_id or player.muted or player.transmitting) then return end
-        local now = GetGameTimer()
-        if active and player.last_ptt and now - player.last_ptt < 120 then return end
-        if active then player.last_ptt = now end
-        player.secondary_transmitting = active or nil
-        VoiceServer.Publish(player)
-        return
-    end
-    if not player or not player.radio or type(active) ~= "boolean" or active == player.transmitting then return end
+    if not player or type(active) ~= "boolean" then return end
+    local slot = secondary and "secondary_radio" or "radio"
+    local room = player[slot]
+    local current = secondary and "secondary_transmitting" or "transmitting"
+    if not room or (player[current] == true) == active then return end
 
     if active then
-        if player.muted or (VoiceServer.teamspeak and (not player.teamspeak_id or player.secondary_transmitting)) then return end
+        local other = secondary and "transmitting" or "secondary_transmitting"
+        if player.muted or player[other] or (VoiceServer.teamspeak and not player.teamspeak_id) then return end
+        local timer = secondary and "last_secondary_ptt" or "last_ptt"
         local now = GetGameTimer()
-        if player.last_ptt and now - player.last_ptt < 120 then return end
-        player.last_ptt = now
+        if player[timer] and now - player[timer] < 120 then return end
+        player[timer] = now
     end
 
-    player.transmitting = active
-    local room = player.radio
-    room.members[player.source] = active
-    if VoiceServer.enhanced then
-        SetPlayerMutedInVoiceChannel(room.channel, player.source, player.muted or not active)
-    end
+    change_transmission(player, room, active, secondary)
     VoiceServer.Publish(player)
-    VoiceChannels.Notify(room, player.source, active)
+    VoiceChannels.Notify(room, player.source, active, false, secondary)
 end
 RegisterNetEvent("sky_voice:ptt", function(active, slot)
-    if type(active) ~= "boolean" then return end
+    if slot ~= nil and slot ~= "radio" and slot ~= "secondary_radio" then return end
     VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, slot == "secondary_radio")
 end)
 RegisterNetEvent("pma-voice:setTalkingOnRadio", function(active)
     VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active)
 end)
 
-local function set_player_radio(value, channel, secondary)
+function VoiceServer.SetPlayerRadio(value, channel, secondary, compatible)
     local player_src = VoiceServer.ConnectedPlayer(value)
     if not player_src then return false, "invalid_setting" end
     local player, failure = VoiceServer.GetOrJoin(player_src)
     if not player then return false, failure end
 
-    failure = VoiceServer.JoinRadio(player, tonumber(channel), true, secondary)
+    if not compatible then channel = tonumber(channel) end
+    failure = VoiceServer.JoinRadio(player, channel, secondary, compatible)
     if failure then return false, failure end
     VoiceServer.Publish(player)
     VoiceChannels.SendRoster(player, secondary and "secondary_radio" or "radio")
     return true
 end
 
-function VoiceServer.SetPlayerRadio(value, channel)
-    return set_player_radio(value, channel, false)
-end
-
 exports("setPlayerSecondaryRadio", function(value, channel)
-    return set_player_radio(value, channel, true)
+    return VoiceServer.SetPlayerRadio(value, channel, true)
 end)
 
-function VoiceServer.GetRadioMembers(channel, include_listeners)
-    local room = radios[tonumber(channel)]
+function VoiceServer.GetRadioMembers(channel, include_listeners, compatible)
+    local id
+    if compatible then id = VoiceServer.CompatibleFrequency(channel) else id = tonumber(channel) end
+    local room = radios[type(id) == "string" and named_radios[id] or id]
     local members = {}
     if room then
         for src, active in pairs(room.members) do members[src] = active end
         if include_listeners and room.listeners then
-            for src in pairs(room.listeners) do members[src] = false end
+            for src, active in pairs(room.listeners) do members[src] = active end
         end
     end
     return members

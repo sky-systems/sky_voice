@@ -9,6 +9,11 @@ for key, label in pairs(VoiceText.chat_suggestions or VoiceLocales.en.chat_sugge
     end
 end
 
+if Config.VoiceTest then
+    local label = (VoiceText.chat_suggestions and VoiceText.chat_suggestions.Test) or VoiceLocales.en.chat_suggestions.Test
+    suggestions.Test = { name = "/" .. (Config.Commands.Test or "voice_test"), help = label.help }
+end
+
 local function include(entries, key, enabled)
     local suggestion = suggestions[key]
     if enabled then
@@ -20,18 +25,20 @@ local function include(entries, key, enabled)
     end
 end
 
-RegisterNetEvent("sky_voice:chatSuggestions", function(playback, can_manage, can_mute, can_place_microphone, teamspeak)
+RegisterNetEvent("sky_voice:chatSuggestions", function(playback, can_manage, can_mute, can_place_microphone, teamspeak, can_test)
     if source ~= 65535 then return end
 
     local entries = { suggestions.Settings, suggestions.Cycle }
     published.Settings = true
     published.Cycle = true
 
+    if suggestions.RangePreview then include(entries, "RangePreview", true) end
     include(entries, "Admin", can_manage)
     include(entries, "Volume", playback)
     include(entries, "Intent", playback and not teamspeak and GetConvarInt("voice_allowSetIntent", 1) == 1)
     include(entries, "Mute", can_mute)
     include(entries, "Microphone", can_place_microphone)
+    if suggestions.Test then include(entries, "Test", can_test) end
     TriggerEvent("chat:addSuggestions", entries)
 end)
 

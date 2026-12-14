@@ -1,8 +1,3 @@
-if not VoiceServer.teamspeak or VoiceServer.StartupError() then
-    VoiceTeamSpeak = { Remove = function() end }
-    return
-end
-
 local config = Config.TeamSpeak
 local excluded_channels = {}
 local configured_exclusions = config.ExcludedChannels or {}
@@ -17,32 +12,58 @@ for _, id in ipairs(configured_exclusions) do
         print("[sky_voice] ExcludedChannels entries must be valid TeamSpeak channel IDs other than ChannelId.")
     end
 end
-local bridge_ready = false
 local serial = 0
 -- Route by authenticated FiveM player ID. The receiving plugin verifies the TeamSpeak peer.
 local clients = {}
-local cell_size = 32
-local interval = math.max(80, math.min(500, math.tointeger(config.UpdateMs) or 120))
-local speaker_distance = math.max(0.5, math.min(32.0, tonumber(config.SpeakerDistance) or 8.0))
-local speaker_profile = { mode = 1, distance = speaker_distance }
 
-local function set_session(player, id)
-    if player.teamspeak_id == id then return end
-    player.teamspeak_id = id
+local function set_lips(player, speaking)
+    if (player.teamspeak_lips == true) == speaking then return end
+    player.teamspeak_lips = speaking or nil
+    if VoiceServer.ConnectedPlayer(player.source) then
+        Player(player.source).state:set("sky_voice:talking", player.teamspeak_lips, true)
+    end
+end
+
+local function set_session(player, id, uid)
+    if player.teamspeak_id == id and player.teamspeak_uid == uid then return end
+    player.teamspeak_id, player.teamspeak_uid = id, uid
+    VoiceTeamSpeak.roster_revision = VoiceTeamSpeak.roster_revision + 1
+    player.routing_frame = nil
     if id then
         clients[player.source] = player
     else
         clients[player.source] = nil
         player.teamspeak_status = nil
-        player.secondary_transmitting = nil
+        set_lips(player, false)
+        player.teamspeak_inside = nil
+        player.teamspeak_room = nil
+        player.last_acoustic_report = nil
         player.teamspeak_radio_activity = nil
-        VoiceServer.SetRadioTalking(player, false)
+        if player.teamspeak_radio_signals then
+            player.teamspeak_radio_signals = nil
+            TriggerClientEvent("sky_voice:teamspeak:radioSignal", player.source, false, false)
+        end
+        VoiceServer.StopRadio(player)
     end
     VoiceServer.Publish(player)
     TriggerEvent("sky_voice:teamspeak:connectionChanged", player.source, id ~= nil)
+    if uid then
+        TriggerEvent("yaca:external:playerTeamSpeakIdentifier", player.source, uid)
+        TriggerClientEvent("sky_voice:compatibility:teamspeakIdentity", player.source, id, uid)
+    end
 end
 
-VoiceTeamSpeak = {}
+VoiceTeamSpeak = { clients = clients, roster_revision = 0 }
+
+function VoiceTeamSpeak.UpdateLips(player)
+    local status = player.teamspeak_status
+    set_lips(player, not player.muted and status ~= nil and status.talking == true and status.microphone_enabled == true)
+end
+
+AddEventHandler("onResourceStop", function(name)
+    if name ~= GetCurrentResourceName() then return end
+    for _, player in pairs(clients) do set_lips(player, false) end
+end)
 
 function VoiceTeamSpeak.Remove(player)
     set_session(player)
@@ -53,7 +74,7 @@ function VoiceTeamSpeak.Remove(player)
 end
 
 RegisterNetEvent("sky_voice:teamspeak:connect", function(connection)
-    if not bridge_ready or type(connection) ~= "number" or not math.tointeger(connection)
+    if VoiceServer.teamspeak_error or type(connection) ~= "number" or not math.tointeger(connection)
         or connection < 1 or connection > 9007199254740991 then return end
     local src = VoiceServer.ConnectedPlayer(source)
     local player = src and VoiceServer.players[src]
@@ -105,12 +126,17 @@ RegisterNetEvent("sky_voice:teamspeak:playback", function(value)
         secondary_radio = volume(value.secondary_radio, 0.6),
         call = volume(value.call, 0.8),
         radio_output = allowed_pans[value.radio_output] or 0,
-        secondary_radio_output = allowed_pans[value.secondary_radio_output] or 0
+        secondary_radio_output = allowed_pans[value.secondary_radio_output] or 0,
+        call_output = allowed_pans[value.call_output] or 0,
+        spatial_voice = value.spatial_voice ~= false
     }
 end)
 
 AddEventHandler("sky_voice:ts3:available", function(ready)
-    bridge_ready = ready == true
+    local failure = ready ~= true and "teamspeak_config_invalid" or nil
+    if VoiceServer.teamspeak_error == failure then return end
+    VoiceServer.teamspeak_error = failure
+    for _, player in pairs(VoiceServer.players) do VoiceServer.Publish(player) end
 end)
 
 local function teamspeak_nickname(value)
@@ -137,10 +163,11 @@ AddEventHandler("sky_voice:ts3:opened", function(src, lease, password, marker, g
         channel_nickname = teamspeak_nickname(formatted) or ("Player " .. src)
     end
     TriggerClientEvent("sky_voice:teamspeak:bootstrap", src, bridge.connection, {
-        version = 2, server = config.ServerAddress, serverUid = config.ServerUid,
+        version = 3, serverUid = config.ServerUid,
         channel = config.ChannelId, channelPassword = password, marker = marker, nickname = name,
         channelNickname = channel_nickname,
-        excludedChannels = #excluded_channels > 0 and excluded_channels or nil
+        excludedChannels = #excluded_channels > 0 and excluded_channels or nil,
+        effects = next(VoiceEffects.teamspeak_profiles) and VoiceEffects.teamspeak_profiles or nil
     })
 end)
 
@@ -152,11 +179,11 @@ AddEventHandler("sky_voice:ts3:reply", function(src, lease, payload)
     TriggerClientEvent("sky_voice:teamspeak:reply", src, bridge.connection, payload)
 end)
 
-AddEventHandler("sky_voice:ts3:linked", function(src, lease, id)
+AddEventHandler("sky_voice:ts3:linked", function(src, lease, id, uid)
     local player = VoiceServer.players[src]
     local bridge = player and player.teamspeak_bridge
-    if not bridge or bridge.lease ~= lease then return end
-    set_session(player, id)
+    if not bridge or bridge.lease ~= lease or type(uid) ~= "string" then return end
+    set_session(player, id, uid)
 end)
 
 AddEventHandler("sky_voice:ts3:unlinked", function(src, lease, id)
@@ -171,18 +198,24 @@ AddEventHandler("sky_voice:ts3:status", function(src, lease, id, talking, mic, s
     local bridge = player and player.teamspeak_bridge
     if not bridge or bridge.lease ~= lease or player.teamspeak_id ~= id then return end
     player.teamspeak_status = { talking = talking, microphone_enabled = mic, output_enabled = sound }
+    VoiceTeamSpeak.UpdateLips(player)
     TriggerClientEvent("sky_voice:teamspeak:status", src, talking, mic, sound)
     TriggerEvent("sky_voice:teamspeak:playerStatusChanged", src, player.teamspeak_status)
 end)
 
-exports("setPlayerRadioSpeaker", function(value, enabled)
+function VoiceServer.SetPlayerRadioSpeaker(value, enabled)
     local src = VoiceServer.ConnectedPlayer(value)
     if not src or type(enabled) ~= "boolean" then return false, "invalid_setting" end
     local player = VoiceServer.players[src]
     if not player or (enabled and not player.radio and not player.secondary_radio) then return false, "not_ready" end
-    player.radio_speaker = enabled or nil
+    if (player.radio_speaker == true) ~= enabled then
+        player.radio_speaker = enabled or nil
+        VoiceServer.Publish(player)
+    end
     return true
-end)
+end
+
+exports("setPlayerRadioSpeaker", VoiceServer.SetPlayerRadioSpeaker)
 
 exports("getPlayerTeamSpeakState", function(value)
     local src = VoiceServer.ConnectedPlayer(value)
@@ -194,204 +227,4 @@ exports("getPlayerTeamSpeakState", function(value)
         microphone_enabled = status and status.microphone_enabled,
         output_enabled = status and status.output_enabled
     }
-end)
-
-local function each_nearby(grids, origin, distance, visit)
-    local grid = grids[origin.bucket]
-    if not grid then return end
-    local x, y = origin.position.x, origin.position.y
-    local first_x, last_x = math.floor((x - distance) / cell_size), math.floor((x + distance) / cell_size)
-    local first_y, last_y = math.floor((y - distance) / cell_size), math.floor((y + distance) / cell_size)
-    if (last_x - first_x + 1) * (last_y - first_y + 1) > #grid.list then
-        for _, other in ipairs(grid.list) do visit(other) end
-        return
-    end
-    for column = first_x, last_x do
-        local rows = grid.cells[column]
-        if rows then
-            for row = first_y, last_y do
-                local cell = rows[row]
-                if cell then
-                    for _, other in ipairs(cell) do visit(other) end
-                end
-            end
-        end
-    end
-end
-
-local function add_emitter(grids, entry)
-    local bucket = entry.bucket
-    local grid = grids[bucket]
-    if not grid then
-        grid = { list = {}, cells = {} }
-        grids[bucket] = grid
-    end
-    local x = math.floor(entry.position.x / cell_size)
-    local y = math.floor(entry.position.y / cell_size)
-    local column = grid.cells[x]
-    if not column then
-        column = {}
-        grid.cells[x] = column
-    end
-    local cell = column[y]
-    if not cell then
-        cell = {}
-        column[y] = cell
-    end
-    cell[#cell + 1] = entry
-    grid.list[#grid.list + 1] = entry
-end
-
-local function rounded(value)
-    return math.floor(value * 100 + 0.5) / 100
-end
-
-local default_audio = { radio = 0.6, secondary_radio = 0.6, call = 0.8, radio_output = 0, secondary_radio_output = 0 }
-local function add_route(sender, listener, origin, profile, kind, slot)
-    if not listener or sender == listener then return end
-    if listener.incoming[sender.source] then return end
-    local speaker = kind == "speaker" or kind == "radio_speaker"
-    local gain, pan = 1.0, 0.0
-    if profile.mode == 1 then
-        if not origin.position or not listener.position or origin.bucket ~= listener.bucket then return end
-        local offset = origin.position - listener.position
-        local distance = #offset
-        local reach = speaker and profile.distance or math.min(profile.distance, sender.range)
-        if distance > reach then return end
-        gain = 1.0 - 0.8 * (distance / reach)
-        if distance > 0.01 then
-            pan = (offset.x * listener.right_x + offset.y * listener.right_y) / distance
-        end
-    end
-
-    local audio = listener.player.teamspeak_audio or default_audio
-    local filter = kind == "radio_speaker" and 1 or 0
-    if slot then
-        gain = gain * audio[slot]
-        if audio[slot .. "_output"] ~= 0 then pan = audio[slot .. "_output"] end
-        filter = 1
-    elseif kind == "call" or kind == "speaker" then
-        gain = gain * audio.call
-        filter = kind == "speaker" and 2 or 0
-    end
-    if gain <= 0 then return end
-    if slot and sender.player.teamspeak_status and sender.player.teamspeak_status.talking then
-        listener[slot .. "_receiving"] = true
-    end
-    listener.incoming[sender.source] = { sender.source, rounded(gain), rounded(pan), filter }
-    sender.targets[#sender.targets + 1] = listener.source
-end
-
-local function route_radio(online, grids, sender, room)
-    local speakers = {}
-    for src in pairs(room.members) do
-        local other = online[src]
-        if other and not other.player.radio_deaf then
-            add_route(sender, other, sender, room.profile, "radio", "radio")
-            if other ~= sender and other.position and other.player.radio_speaker and other.incoming[sender.source] then
-                speakers[#speakers + 1] = other
-            end
-        end
-    end
-    for src in pairs(room.listeners or {}) do
-        local other = online[src]
-        if other and not other.player.secondary_radio_deaf then
-            add_route(sender, other, sender, room.profile, "radio", "secondary_radio")
-            if other ~= sender and other.position and other.player.radio_speaker and other.incoming[sender.source] then
-                speakers[#speakers + 1] = other
-            end
-        end
-    end
-    for _, holder in ipairs(speakers) do
-        each_nearby(grids, holder, speaker_distance, function(other)
-            if room.members[other.player.source] == nil and not (room.listeners and room.listeners[other.player.source]) then
-                add_route(sender, other, holder, speaker_profile, "radio_speaker")
-            end
-        end)
-    end
-end
-
-local function route_call(online, grids, sender, room)
-    for src in pairs(room.members) do
-        local holder = online[src]
-        add_route(sender, holder, sender, room.profile, "call")
-        if holder and holder ~= sender and holder.position and holder.player.call_speaker then
-            each_nearby(grids, holder, speaker_distance, function(other)
-                if room.members[other.player.source] == nil then
-                    add_route(sender, other, holder, speaker_profile, "speaker")
-                end
-            end)
-        end
-    end
-end
-
-local function update()
-    local online, grids = {}, {}
-    for src, player in pairs(clients) do
-        local ped = GetPlayerPed(player.source)
-        local entry = {
-            source = src, player = player, range = VoiceServer.ProximityDistance(player),
-            targets = {}, incoming = {}
-        }
-        online[src] = entry
-        if ped ~= 0 and DoesEntityExist(ped) then
-            entry.position = GetEntityCoords(ped)
-            entry.bucket = GetPlayerRoutingBucket(player.source)
-            local heading = math.rad(GetEntityHeading(ped))
-            entry.right_x, entry.right_y = math.cos(heading), math.sin(heading)
-            add_emitter(grids, entry)
-        end
-    end
-
-    for _, sender in pairs(online) do
-        local player = sender.player
-        if not player.muted and sender.position then
-            if player.transmitting and player.radio then
-                route_radio(online, grids, sender, player.radio)
-            elseif player.secondary_transmitting and player.secondary_radio then
-                route_radio(online, grids, sender, player.secondary_radio)
-            else
-                if player.call and player.call.members[player.source] then
-                    route_call(online, grids, sender, player.call)
-                end
-                local profile = { mode = 1, distance = sender.range }
-                each_nearby(grids, sender, sender.range, function(other)
-                    add_route(sender, other, sender, profile, "proximity")
-                end)
-            end
-        end
-    end
-
-    local frames = {}
-    for src, entry in pairs(online) do
-        local player = entry.player
-        local incoming = {}
-        for _, route in pairs(entry.incoming) do incoming[#incoming + 1] = route end
-        table.sort(incoming, function(a, b) return a[1] < b[1] end)
-        table.sort(entry.targets)
-        local activity = (entry.radio_receiving and 1 or 0) + (entry.secondary_radio_receiving and 2 or 0)
-        if activity ~= player.teamspeak_radio_activity then
-            player.teamspeak_radio_activity = activity
-            TriggerClientEvent("sky_voice:teamspeak:radioActivity", src,
-                entry.radio_receiving == true, entry.secondary_radio_receiving == true)
-        end
-        frames[#frames + 1] = {
-            src, player.teamspeak_bridge.lease, entry.targets, incoming,
-            not player.muted and (player.transmitting or player.secondary_transmitting == true)
-        }
-    end
-    TriggerEvent("sky_voice:ts3:frames", frames)
-end
-
-CreateThread(function()
-    Wait(0)
-    TriggerEvent("sky_voice:ts3:boot", config.ServerUid, config.ChannelId, config.ServerAddress)
-    while true do
-        if next(clients) then
-            update()
-            Wait(interval)
-        else
-            Wait(400)
-        end
-    end
 end)

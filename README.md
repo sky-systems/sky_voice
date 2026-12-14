@@ -27,9 +27,9 @@
 
 ---
 
-**Jump to** [Player and admin settings](#in-game-settings) · [Megaphones and microphones](#megaphones-and-microphones) · [Compare editions](#enhanced-and-legacy) · [Integrations](#integrations)
+**Jump to** [Player and admin settings](#in-game-settings) · [Megaphones and microphones](#megaphones-and-microphones) · [Supported voice modes](#supported-voice-modes) · [Integrations](#integrations)
 
-Configure speaking ranges in-game, listen on a second radio channel and set up fixed microphones for events.
+Configure speaking ranges in-game, use two radio frequencies with separate push-to-talk bindings and set up fixed microphones for events.
 
 ![Server setup](assets/readme/server-setup.svg)
 
@@ -63,18 +63,22 @@ When updating a running server, run `refresh` before restarting `sky_voice` so c
 
 ## In-game settings
 
-| Action | `Config.Commands` key | Default command | Default control |
-| --- | --- | --- | --- |
-| Open or close Voice Settings | `Settings` | `voice_settings` | — |
-| Open Voice Management | `Admin` | `voice_admin` | `sky_voice.admin` |
-| Cycle speaking range | `Cycle` | `voice_cycle` | **F11** |
-| Primary radio push-to-talk | `Radio` | `+voice_radio` / `-voice_radio` | **Left Alt** |
-| Set radio and call playback volume on Legacy | `Volume` | `voice_volume <percent>` | — |
-| Set microphone audio intent on Legacy | `Intent` | `voice_intent speech` or `voice_intent music` | — |
-| Toggle a server mute | `Mute` | `voice_mute <serverId> [seconds] [reason...]` | Server console or authorized player |
-| Place or remove a temporary microphone | `Microphone` | `voice_microphone place [profile]` or `voice_microphone remove` | `sky_voice.admin` |
+- `/voice_settings` opens or closes Voice Settings. Config key `Settings`.
+- `/voice_admin` opens Voice Management. Config key `Admin`. Requires `sky_voice.admin`.
+- **F11** cycles the speaking range. Config key `Cycle`, command `voice_cycle`.
+- **`/voice_range`** shows the current speaking radius for three seconds. Set `Config.Commands.RangePreview = false` to disable it.
+- **Left Alt** is primary radio push-to-talk. Config key `Radio`, command `voice_radio`.
+- Secondary radio push-to-talk is unbound by default. Config key `SecondaryRadio`, command
+  `voice_radio_secondary`.
+- `/voice_volume <percent>` sets radio and call playback volume on Legacy and TeamSpeak. Config key
+  `Volume`.
+- `/voice_intent speech` or `/voice_intent music` changes the Legacy microphone intent. Config key `Intent`.
+- `/voice_mute <serverId> [seconds] [reason...]` toggles a server mute from the console or an authorized
+  player. Config key `Mute`.
+- `/voice_microphone place [profile]` or `/voice_microphone remove` manages a temporary microphone.
+  Config key `Microphone`. Requires `sky_voice.admin`.
 
-Set the names under `Config.Commands` without the chat slash. The radio binding adds `+` for press and `-` for release. Both bindings have a **Voice** prefix in FiveM's key bindings. If you rename a command with a custom key binding, bind the new action in FiveM. [Shared commands](sky_voice/config/config.lua) · [TeamSpeak controls](teamspeak_plugin/README.md#controls)
+Set the names under `Config.Commands` without the chat slash. Radio bindings add `+` for press and `-` for release. Assign the secondary key under **Settings → Key Bindings → FiveM** using its **Voice** label. Players can join two frequencies and transmit on either with its own key. [Shared commands](sky_voice/config/config.lua)
 
 `/voice_mute 42 300 Repeated microphone spam` mutes player 42 for five minutes. The mute notice shows the duration and reason. Omit the seconds to use the 15-minute default, or use `0` for an indefinite mute. Run `/voice_mute 42` again to unmute the player.
 
@@ -82,53 +86,87 @@ The voice HUD shows your speaking mode, effective distance and active radio or c
 
 **Personal** lets players pick a speaking range. On Legacy, the menu also offers separate radio and call volume sliders. The radio slider covers both the primary and secondary channel. With `setr voice_useNativeAudio true`, players can set each radio output to Left, Center or Right. Both default to Center, which uses the regular radio mix and any configured radio effect. Left and Right use dedicated Sky Voice submixes.
 
-On Enhanced, the **Radio reception** switches control reception for the primary and secondary radio separately. Push-to-talk on the primary channel, proximity chat and calls continue to work. The native voice API exposes a receive on/off state per channel. Voice playback level is set in FiveM. Personal audio preferences are saved on the client. [Cfx voice channels](https://docs.fivem.net/docs/scripting-manual/voice/#setplayerdeafinvoicechannel)
+In native Enhanced, set the overall voice playback level in FiveM. With TeamSpeak, use **Personal** in `/voice_settings` for separate primary radio, secondary radio and call levels and output positions. Personal audio preferences are saved on the client.
 
-The menu shows read-only FiveM voice and microphone settings when the client exposes them. Radio integrations assign channels through the [Sky Voice API](#sky-voice-api).
+**Radio mic clicks** controls the short tones when you start or stop transmitting and when incoming radio traffic starts or stops. It works with both frequencies in Legacy, Enhanced and TeamSpeak. **Script controlled** follows the radio integration, **Always** enables the tones and **Off** silences them. Dispatch uses its own device sounds while its radio is available.
+
+In native mode, the menu shows read-only FiveM voice and microphone settings when the client exposes them. TeamSpeak mode reads audio status from the plugin. Radio integrations assign channels through the [Sky Voice API](#sky-voice-api).
 
 **Voice Management** appears for players with the `sky_voice.admin` ACE. Open it directly with `/voice_admin` or select the Administration tab in Voice Settings. Admins can add, rename and remove speaking ranges and select a default. The server keeps the saved profile across restarts. It rounds distances to 0.1 m and sorts presets by distance. Each distance must be unique. Players keep their selected preset when it is renamed or moves in the list. Removing it selects the default for affected players.
 
-Set `Config.allow_ingame_range_edit = false` to manage the presets and default entirely through `Config.modes` and `Config.default_mode`. Restart `sky_voice` to apply the change. Players can still select a preset. Setting the switch back to `true` restores any saved Voice Management profile.
+Use the player search in **Voice Management** to select a connected player. Admins with the mute command permission can mute with a reason and duration or clear a moderation mute. The GTA V map covers the mainland and Cayo Perico. Pan and zoom to check player positions, routing buckets, and the configured TeamSpeak radio towers. Select a player in the list to center the map. Positions update when you open the tab or click **Refresh**. Set `Config.Admin.Map = false` to disable the map and its position reads.
+
+Set `Config.allow_ingame_range_edit = false` to manage the presets through `Config.modes` and `Config.default_mode`. The player list and moderation remain available. Restart `sky_voice` to apply the change. Setting the switch back to `true` restores any saved Voice Management profile.
+
+By default, dead and downed players can hear others and cannot transmit. Set `Config.DeathVoice.Mode` to `"none"` for no incoming voice or `"full"` to keep voice active. A medical integration can set its own mode through [the death voice API](api/shared.md#death-voice-and-scoped-mutes). A revive clears the death restriction and leaves any moderation mute in effect.
+
+### Voice Test
+
+Set `Config.VoiceTest = true` on your test server and use `/voice_test` with the `sky_voice.admin` ACE. Select the connected participants and pick a test.
+
+- **Radio.** Assign the same frequency to participants in either radio slot. Use each participant's PTT binding to check both directions. The playback mode controls appear on Enhanced and TeamSpeak.
+- **Phone.** Connect the participants with the same test call ID. Try the in-call microphone mute, playback mode and, on TeamSpeak, speakerphone.
+- **Proximity.** Set or reset the speaking range and move participants into test buckets. The bucket field defaults to 0 for returning to the main world.
+- **Megaphone and mute.** Try a profile, custom range or configured microphone station. Check the mute notice with a duration and reason.
+- **Audio filters.** On Legacy with Native Audio and in TeamSpeak mode, pick a sending player, voice route and filter. Use **Reset filter** to remove the test override. It expires when the player disconnects or Sky Voice restarts.
+
+Close the panel to speak and use the game's PTT bindings. Reopen it to change or remove the test assignments.
 
 ### Permissions
 
-| ACE | Grants |
-| --- | --- |
-| `sky_voice.admin` | Manage enabled speaking range presets and place or remove temporary microphones. |
-| `sky_voice.radio.<channel>` | Join a restricted radio channel from the client when `Config.allow_radio_ace = true`. A registered channel check takes precedence. |
-| `command.voice_mute` | Run the default mute command as a player. After renaming `Config.Commands.Mute`, grant `command.<newName>`. The mute defaults to 900 seconds. Use `0` for a mute without a timer. |
+- `sky_voice.admin` — Open Voice Management, view the enabled position map, edit enabled speaking presets and manage temporary microphones.
+- `command.voice_mute` — Run the default mute command. The admin panel also checks this ACE before changing a player's moderation mute. After renaming `Config.Commands.Mute`, grant `command.<newName>`. The mute defaults to 900 seconds. Use `0` for a mute without a timer.
 
 ```cfg
 add_ace group.admin sky_voice.admin allow
 add_ace group.admin command.voice_mute allow
 ```
 
-Radio channels up to `99` are public by default. A public limit of `0` requires authorization for every client join. Lowering the limit removes members who joined without a trusted assignment and no longer meet the access rules.
-
-Server-side radio assignments can use your script's own authorization. To allow direct client joins through frequency ACEs, set `Config.allow_radio_ace = true` and grant the relevant permission, for example `add_ace group.police sky_voice.radio.101 allow`.
+Frequencies accept joins by default. Register a server-side channel check for each frequency your integration wants to restrict. [Radio access checks](api/shared.md#radio)
 
 ### Configuration
 
-Edit the defaults in [config/config.lua](sky_voice/config/config.lua). When in-game editing is enabled, a saved server profile takes precedence for the presets and default selection. A saved public radio limit takes precedence over the file default in both modes. The admin API can replace that value when profile editing is enabled.
+Edit the defaults in [config/config.lua](sky_voice/config/config.lua). When in-game editing is enabled, a saved server profile takes precedence for the presets and default selection.
 
-| Option | Default | Use |
-| --- | --- | --- |
-| `VoiceBitrate` | `64000` | Voice encoding bitrate in bits per second on Legacy and Enhanced. |
-| `RangeHud.Enabled` | `true` | Default visibility of the speaking range HUD. |
-| `RangeHud.Position` | `"bottom-right"` | Default position of the speaking range HUD. |
-| `MuteHud.Enabled` | `true` | Default visibility of the mute notice with the duration and reason. |
-| `MuteHud.Position` | `"top-center"` | Default position of the mute notice. |
-| `allow_ingame_range_edit` | `true` | Allow admins to edit speaking range presets and their default in Voice Management. |
-| `modes` | Whisper 1.5 m, Normal 5 m, Shouting 12 m | Presets with a stable `name`, `distance` in metres and an optional display `label`. |
-| `default_mode` | `2` | One-based index of the default preset. |
-| `max_modes` | `16` | Maximum number of presets in a server profile. Also caps the number of local pma preset edits. |
-| `max_proximity_distance` | `50.0` | Maximum distance in metres for configured presets and server overrides. The minimum is 0.5 m. |
-| `public_radio_limit` | `99` | Upper limit for public client joins. Registered channel checks still apply. |
-| `allow_radio_ace` | `false` | Allow frequency ACEs to grant access to restricted client joins. |
-| `max_radio_channel` | `9999` | Maximum radio channel number. Players can use decimal frequencies from `0.001`. |
-| `mode_key` and `radio_key` | `F11` and `LMENU` | Default bindings for range cycling and radio push-to-talk. |
-| `legacy_interval_ms` | `200` | Refresh interval for Legacy proximity targets. |
-| `allow_client_calls` | `false` | Allow clients to join calls in a shared client-managed namespace. Use this for phone scripts that manage call authorization on the client. |
+- `VoiceBitrate`
+  - `64000`
+  - Voice encoding bitrate in bits per second on Legacy and Enhanced.
+- `RangeHud.Enabled`
+  - `true`
+  - Default visibility of the speaking range HUD.
+- `RangeHud.Position`
+  - `"bottom-right"`
+  - Default position of the speaking range HUD.
+- `MuteHud.Enabled`
+  - `true`
+  - Default visibility of the mute notice with the duration and reason.
+- `MuteHud.Position`
+  - `"top-center"`
+  - Default position of the mute notice.
+- `allow_ingame_range_edit`
+  - `true`
+  - Allow admins to edit speaking range presets and their default in Voice Management.
+- `modes`
+  - Whisper 1.5 m, Normal 5 m, Shouting 12 m
+  - Presets with a stable `name`, `distance` in metres and an optional display `label`.
+- `default_mode`
+  - `2`
+  - One-based index of the default preset.
+- `max_modes`
+  - `16`
+  - Maximum number of presets in a server profile. Also caps the number of local pma preset edits.
+- `max_proximity_distance`
+  - `50.0`
+  - Maximum distance in metres for configured presets and server overrides. The minimum is 0.5 m.
+- `mode_key`, `radio_key` and `secondary_radio_key`
+  - `F11`, `LMENU` and `""`
+  - Default bindings for range cycling and both radio slots. An empty string leaves a key unbound.
+- `legacy_interval_ms`
+  - `200`
+  - Refresh interval for Legacy proximity targets.
+- `allow_client_calls`
+  - `false`
+  - Allow clients to join calls in a shared client-managed namespace. Use this for phone scripts that manage call authorization on the client.
 
 Both HUD elements accept `top-left`, `top-center`, `top-right`, `center-left`, `center`, `center-right`, `bottom-left`, `bottom-center`, or `bottom-right`.
 
@@ -136,21 +174,64 @@ Start with **64 kbit/s** on both editions. If players hear dropouts or choppy vo
 
 Set client convars in `server.cfg` before `ensure sky_voice`.
 
-| Replicated convar | Use |
-| --- | --- |
-| `setr sky_voice_locale de` | Set the language of Voice Settings, HUD notices, and command suggestions. The default is `en`. [Translations](sky_voice/config/locales) |
-| `setr voice_inBitrate 64000` | Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`. |
-| `voice_defaultCycle` and `voice_defaultRadio` | Override the default key bindings from the Lua config. |
-| `setr voice_enableUi 0` | Start with the speaking range HUD hidden. Players can change this in Voice Settings. |
-| `voice_enableProximityCycle` and `voice_enableRadioAnim` | Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`. |
-| `voice_allowSetIntent` | Set to `0` to disable `voice_intent` on Legacy. Defaults to `1`. |
-| `setr voice_useNativeAudio true` | Enable native audio on Legacy when using Mumble submixes. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#submixes) |
+- `setr sky_voice_locale de` — Set the language of Voice Settings, HUD notices, and command suggestions. The default is `en`. [Translations](sky_voice/config/locales)
+- `setr voice_inBitrate 64000` — Set the server's voice bitrate when `Config.VoiceBitrate` is set to `false`.
+- `voice_defaultCycle` and `voice_defaultRadio` — Override the default key bindings from the Lua config.
+- `setr voice_enableUi 0` — Start with the speaking range HUD hidden. Players can change this in Voice Settings.
+- `voice_enableProximityCycle` and `voice_enableRadioAnim` — Set either to `0` to disable range cycling or the radio animation, respectively. Both default to `1`.
+- `voice_allowSetIntent` — Set to `0` to disable `voice_intent` on Legacy. Defaults to `1`.
+- `setr voice_useNativeAudio true` — Enable native audio on Legacy when using Mumble submixes. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#submixes)
 
 Use the same locale codes as Sky Jobs Base. Voice System supports `ar`, `cn`, `cz`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `pl`, `pt`, `rs`, `ru`, `se`, and `sl`.
+
+### Voice connection notice
+
+[config/voice_connection.lua](sky_voice/config/voice_connection.lua) controls the notice that appears when FiveM voice is off, Legacy voice cannot connect or the TeamSpeak voice session is unavailable.
+
+- `"floating"` is the default. It shows a notice at the bottom centre while gameplay continues. Set `Position` to move it.
+- `"fullscreen"` covers the screen and disables gameplay controls until voice returns. Esc opens the game menu so players can change their voice settings. The notice yields while the pause menu or another focused NUI is open.
+- `"off"` disables the notice and its checks.
+
+The notice waits through short interruptions and closes automatically when voice is ready. Set the delays, tips, optional microphone and TeamSpeak checks, and support message in the same file. TeamSpeak support channels are exempt by default. Set `TeamSpeakAddress` to the public address players should connect to and `TeamSpeakChannel` to the name of the required TeamSpeak channel. The notice shows each detail when it helps with the current issue. You can override messages by issue, edit translations in [config/locales](sky_voice/config/locales), and change the layout in [ui/voice-connection.css](sky_voice/ui/voice-connection.css). Restart `sky_voice` to apply config and styling changes.
+
+### Audio effects and interiors
+
+Use [config/effects.lua](sky_voice/config/effects.lua) to set Legacy defaults and define reusable Legacy and TeamSpeak profiles. The included `disguise` profile is available to server integrations through [the audio effects API](api/shared.md#audio-effects). On Legacy, enable `setr voice_useNativeAudio true` in `server.cfg`.
+
+With the shipped settings, native Enhanced separates proximity voice by routing bucket and GTA interior room. Native Legacy muffles nearby voice across room and interior boundaries when Native Audio is enabled. Both settings leave regular radio and calls alone. TeamSpeak has its own [room, floor and vehicle controls](teamspeak_plugin/README.md#proximity-acoustics).
+
+### Radio animations
+
+`Config.RadioAnimation` sets the default animation for both push-to-talk bindings. The included presets are `shoulder` and `earpiece`. Each optional clothing rule selects a preset using a ped model, clothing component and drawable, with an optional texture. The first matching rule wins. Use the clothing IDs from your server's outfits. Set `Enabled = false` to turn the animations off.
 
 ## Megaphones and microphones
 
 Configure speaking distances under `Config.Megaphone.Profiles`. The shipped profiles are `megaphone` at 35 m and `microphone` at 80 m. The speaker uses their usual voice input. An explicit server proximity override takes precedence. Turning off amplification restores the effective range for the player's current settings.
+
+### Handheld megaphone
+
+1. Start `sky_base` with your inventory integration. Set `Config.Megaphone.Items.megaphone.Enabled = true`. The included item uses the 35 m `megaphone` profile with the `pa` effect on Legacy Native Audio and TeamSpeak. Enhanced uses the selected range.
+2. With Ox Inventory, add `['megaphone'] = { label = 'Megaphone', weight = 600, stack = false, close = true, consume = 0 }` to `ox_inventory/data/items.lua`. Copy the packaged [megaphone.png](sky_voice/ui/items/megaphone.png) to `ox_inventory/web/images/` and restart the inventory before Sky Voice. Use your inventory's own image folder on other providers.
+3. Give the item to players. Use it on foot to toggle the megaphone. A different configured item switches profiles. Entering a vehicle, losing the active item, getting muted or changing routing buckets ends amplification.
+
+Add more keys under `Items` and reference the corresponding entries under `Profiles`. Old configs with the single `Item` table still work. For example, a second item can use a longer profile.
+
+```lua
+Config.Megaphone.Profiles.event_horn = { distance = 55.0, effect = "speaker" }
+Config.Megaphone.Items.event_megaphone = {
+    Label = "Event megaphone", Weight = 850, Profile = "event_horn", Image = "megaphone.png"
+}
+```
+
+### Vehicle megaphone
+
+The vehicle megaphone ships enabled for GTA's Emergency class (18), including add-on vehicles in that class. `Classes` accepts numeric IDs and the [aliases listed in the config](sky_voice/config/config.lua). Add specific spawn names through `Models` or deny them through `ExcludedModels`.
+
+`Seats = { -1, 0 }` allows the driver and front passenger. Use `Jobs = { police = 0, sheriff = 1 }` to require a job and minimum grade through `sky_jobs_base`. On artifacts where the class native is client-side, the server uses the reported class and verifies the current vehicle, seat, configured jobs and model rules itself. Set `Classes = {}` and fill `Models` to require a server-verified model for every use.
+
+The key is unbound by default. Set `Key` in that section or bind **Voice · Vehicle megaphone** in FiveM. Hold it to amplify your usual voice input. Amplification ends on release or when the player changes to an ineligible seat, job or vehicle, or changes routing buckets.
+
+### Microphone stations and script access
 
 Server scripts can also pass a numeric distance in metres, including fractional values. `Config.Megaphone.MaxCustomDistance` caps numeric requests at 150.0 m by default. Named profiles keep their configured distances.
 
@@ -178,34 +259,41 @@ exports.sky_voice:setPlayerMegaphoneState(playerId, false)
 
 The setters return `true` on success or `false, reason` on failure. `megaphone_range` means a numeric request is outside the configured range. `megaphone_busy` means another resource owns the player's amplification. `megaphone_station_busy` means another speaker holds the station in that bucket. `megaphone_station_range` means the player is outside its radius or requested instance.
 
-## Enhanced and Legacy
+<span id="enhanced-and-legacy"></span>
 
-Enhanced uses Cfx 3D proximity channels and defaults to 2D channels for radio and calls. Legacy uses Mumble voice targets. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#channel-modes)
+## Supported voice modes
 
-✅ Supported · ❌ Unavailable · — Not applicable
+All three modes support proximity, primary and secondary push-to-talk, private calls, server
+mutes, megaphones and fixed microphones. The resource uses the same membership exports in each mode.
 
-| Feature | Enhanced | Legacy |
-| --- | :---: | :---: |
-| Proximity voice, radio and phone calls | ✅ | ✅ |
-| Secondary radio reception | ✅ | ✅ |
-| Megaphones, fixed microphones and server mute | ✅ | ✅ |
-| Cfx server-managed voice channels | ✅ | ❌ |
-| Independent radio receive switches on supported builds | ✅ | ❌ |
-| Separate radio and call volume | ❌ | ✅ |
-| Per-radio left/right output with native audio | ❌ | ✅ |
-| Mumble submixes and local speaker mute | ❌ | ✅ |
-| Server range native verified on Windows b182 | ✅ | — |
+### FiveM Enhanced
 
-<details>
-<summary>Speaking range and channel details</summary>
+- Cfx server-managed 3D proximity and channel permissions, with configurable interior room separation.
+- Independent 2D or 3D settings for radio and calls. Two-dimensional audio is the default.
+- Overall playback volume in FiveM. [Enhanced API](api/enhanced.md)
 
-On Windows b182, `SetPlayerVoiceProximityRange(serverId, range)` accepted an integer or numeric string server ID and a `float32` distance in metres. Successful calls returned `1` in Lua and `true` in JavaScript. Legacy sets the range client-side with `MumbleSetTalkerProximity`.
+### FiveM Legacy
 
-Sky Voice checks radio and call access on both editions. On Enhanced, Cfx enforces channel membership and transmit permissions. The 2D channel API provides a per-channel receive toggle, and FiveM controls overall voice playback volume. Cfx has described receiver-side gain and positioning as part of a future client voice API. Legacy routes left/right radio output through Mumble submixes with `setr voice_useNativeAudio true`. [Cfx voice API](https://docs.fivem.net/docs/scripting-manual/voice/#channel-modes) · [Cfx discussion](https://github.com/citizenfx/rfc/discussions/263)
+- Mumble voice targets and server-managed membership.
+- Separate radio and call playback volume. The radio level covers both slots.
+- Left, center or right per radio slot with `setr voice_useNativeAudio true`.
+- Local range overrides, local player mute, configurable audio effects and room muffling with Native Audio. [Legacy API](api/legacy.md)
 
-</details>
+### TeamSpeak on Enhanced or Legacy
 
-### Enhanced radio and call modes
+- Sky Voice TeamSpeak 3 plugin with proximity, radio and calls on either game edition.
+- 2D or 3D channels, independent levels and output positions for the primary radio, secondary radio and calls.
+- Phone and radio speakers for nearby players, as well as PA speaker groups for fixed microphones.
+- GTA radio towers enabled by default, with direct-distance and global coverage also available.
+- Signal readings, configurable audio filters and room, floor and vehicle acoustics. [TeamSpeak setup](teamspeak_plugin/SERVER_SETUP.md) · [TeamSpeak API](api/teamspeak.md)
+
+Use the [voice mode comparison](api/shared.md#compare-voice-modes) to check which features your integration can use.
+
+Windows b182 verified the Enhanced server range call with a numeric FiveM server ID and a float32 distance in metres. Lua returned 1 and JavaScript returned true on success. Legacy sets the local range with MumbleSetTalkerProximity. [Cfx voice documentation](https://docs.fivem.net/docs/scripting-manual/voice/#channel-modes)
+
+<span id="enhanced-radio-and-call-modes"></span>
+
+### Enhanced and TeamSpeak radio and call modes
 
 Set `Config.EnhancedChannels.Radio.Mode` and `Config.EnhancedChannels.Call.Mode` independently in [config.lua](sky_voice/config/config.lua), then restart `sky_voice`. The default `"non-spatial"` plays voice for channel members at any distance. Select `"spatial"` to position the voice at the speaker and limit reception to nearby members. Set that channel's `MaxDistance` in metres. FiveM uses the shorter of this value and the speaker's personal speaking range. Spatial calls are audible to nearby call participants. [FiveM proximity range](https://docs.fivem.net/natives/?_0xE7AC6D1B)
 
@@ -215,317 +303,54 @@ Server integrations can set the default for future rooms with `setDefaultChannel
 
 ## Integrations
 
-Use the Sky Voice API for radio, phone or dispatch scripts. Existing integrations can use the pma-voice exports or SaltyChat client events.
+Use `exports.sky_voice` for new radio, phone and dispatch integrations. Existing scripts can keep the documented `pma-voice`, `saltychat` and `yaca-voice` resource names. [Compatibility and migration](COMPATIBILITY.md) · [Provider API and cost comparison](COMPATIBILITY.md#compare-voice-providers)
 
-| Interface | Enhanced | Legacy |
-| --- | :---: | :---: |
-| [Sky Voice API](#sky-voice-api) | ✅ | ✅ |
-| [pma-voice radio and call exports](COMPATIBILITY.md#pma-voice-exports) | ✅ | ✅ |
-| [SaltyChat client events](COMPATIBILITY.md#saltychat-events) | ✅ | ✅ |
-| [Mumble controls and submix exports](COMPATIBILITY.md#legacy-proximity-mute-and-submixes) | ❌ | ✅ |
+### HUD and phone integrations
+
+The [integration folder](integrations/README.md) contains adapter files and install guides for JG HUD, vms_hud, Tuff HUD, LB Phone, SD Phone and D-Phone Paid.
 
 ### Sky Voice API
 
-Add the dependency in your resource's `fxmanifest.lua`.
+- [Shared integration quick start](api/shared.md#quick-start) — One API for radio, phone, moderation and megaphones across all modes
+- [Enhanced](api/enhanced.md) — FiveM server channels and 2D or 3D playback
+- [Legacy](api/legacy.md) — Mumble targets, local playback volume, submixes and local range overrides
+- [TeamSpeak](api/teamspeak.md) — Plugin state, radio coverage, speaker routing and TeamSpeak events
+
+Declare `dependency "sky_voice"` in your integration's manifest. Assign channels from server Lua after authorizing access.
 
 ```lua
-dependency 'sky_voice'
-```
-
-Call `exports.sky_voice` with the player's FiveM server ID after your script authorizes radio access.
-
-```lua
-local ok, reason = exports.sky_voice:setPlayerRadio(serverId, 101)
-if not ok then
-    print("Radio assignment failed", reason)
+local function assignRadio(serverId)
+    return exports.sky_voice:setPlayerRadio(serverId, 101)
 end
 ```
 
-[Voice state](#voice-state) · [Event examples](#events)
+Use `exports.sky_voice:getCapabilities()` on the client or server to decide which features your integration can offer on the active backend. [Feature flags and integration examples](api/shared.md#feature-availability)
 
-<details>
-<summary>Client and server export reference</summary>
+Sky Phone and Sky Base use these flags for supported controls. Use the full API below when building your own integration.
 
-#### Client exports
-
-| Export | Returns |
-| --- | --- |
-| `getVoiceState()` | A copy of the local player's [voice state](#voice-state), or `nil` before the first state update. |
-| `getRadioCommand()` | The configured push-to-talk command with its `+` prefix. The corresponding `-` command releases push-to-talk. |
-
-See [client event examples](#sky-voice-client-events) for reading the initial state and listening for updates.
-
-#### Server exports
-
-| Export | Use |
-| --- | --- |
-| `getPlayerVoiceState(serverId)` | Read the player's [voice state](#voice-state). Returns `nil` if the server has no active voice state for that player. |
-| `setPlayerRadio(serverId, channel)` | Assign a radio channel or pass `0` to leave. A server assignment can bypass the public limit and ACE lookup. Registered channel checks still apply. |
-| `setPlayerSecondaryRadio(serverId, channel)` | Listen on a second radio channel on Legacy or Enhanced. Pass `0` to leave. Registered channel checks apply. Assigning this frequency as the primary channel clears the secondary slot. |
-| `setPlayerCall(serverId, callId)` | Assign a call or pass `0` to leave a call owned by the caller. Use the same positive ID for all participants and assign them from the same resource. |
-| `setPlayerCallMuted(serverId, muted)` | Change the participant's microphone state for the call owned by the invoking resource. Reception, proximity and radio stay available. |
-| `setDefaultChannelMode(kind, mode, maxDistance?)` | Set the mode for new Enhanced `radio` or `call` channels. Use `"non-spatial"` or `"spatial"`. |
-| `setRadioChannelMode(channel, mode, maxDistance?)` | Switch an active Enhanced radio frequency. Use `"default"` to restore the server default. |
-| `setCallChannelMode(callId, mode, maxDistance?)` | Switch an active Enhanced call owned by the caller. Use `"default"` to restore the server default. |
-| `setPlayerMuted(serverId, muted, seconds?, moderator?, reason?)` | Set the server mute. `seconds` defaults to `0` for an indefinite mute and supports timed mutes up to 86,400 seconds. Pass an optional reason of up to 160 characters for the mute notice. `moderator` is forwarded to the mute event. |
-| `setPlayerProximityOverride(serverId, range?)` | Set a speaking distance in metres between 0.5 and `max_proximity_distance`. Pass `nil` to restore the active amplifier or selected preset. |
-| `setPlayerMegaphone(serverId, profileOrDistance?)` | Apply a named portable profile or a numeric distance between 0.5 m and `Config.Megaphone.MaxCustomDistance`. Older calls can still pass `nil` or `false` to release amplification. |
-| `setPlayerMegaphoneState(serverId, enabled, profileOrDistance?)` | Pass `false` to release this resource's portable profile or station. For `true`, pass a profile name or a numeric distance. |
-| `setPlayerMegaphoneStation(serverId, stationId)` | Use a fixed microphone while the player is within its configured radius and routing bucket. |
-| `getMegaphoneStations()` | Get permanent and temporary stations by ID with `position`, `radius`, `bucket`, `profile` and `interact`. |
-| `getPlayersInRadioChannel(channel, includeListeners?)` | Returns a map of primary members by server ID with their transmitting status. Pass `true` to include receive-only listeners with a `false` value. An empty or unknown channel yields an empty table. |
-| `addChannelCheck(channel, callback)` | Register the access check for a radio channel. The callback receives the joining server ID. A truthy result grants access, including for server assignments. |
-| `removeChannelCheck(channel)` | Remove the calling resource's channel check and reapply the channel's access rules. |
-
-Channel assignments, server mute and server proximity setters return `true` on success or `false, reason` on failure. Common failures include `invalid_setting` for bad input, `radio_denied` for a failed channel check, `call_busy` when a different resource or the client owns the current call, and `capacity` when Enhanced cannot allocate a channel. Radio also returns `slow_down` if the assignment or its channel check changes during the request.
-
-For example, `exports.sky_voice:setPlayerSecondaryRadio(serverId, 102)` lets a player monitor channel 102 while PTT stays on their primary channel. A secondary assignment to the active primary channel returns `false, "radio_same_channel"`.
-
-Server assignments can use private channel IDs above `Config.max_radio_channel`, up to `2147483647`. Client channel requests remain within the configured frequency range.
-
-Use positive call IDs up to `2147483647`. Call IDs are scoped to the assigning resource. The server clears its calls when that resource stops. When `allow_client_calls` is enabled, clients can request positive IDs in their own shared namespace. Clients can request `0` to leave their current call with either setting.
-
-Assign both participants after they accept the call.
-
-```lua
-local voice = exports.sky_voice
-
-local function connectCall(callerId, recipientId, callId)
-    local ok, reason = voice:setPlayerCall(callerId, callId)
-    if not ok then return false, reason end
-
-    ok, reason = voice:setPlayerCall(recipientId, callId)
-    if not ok then
-        voice:setPlayerCall(callerId, 0)
-        return false, reason
-    end
-
-    return true
-end
-```
-
-##### Radio access checks
-
-Only one check is active per radio channel. The resource that registered it can remove it, and stopping that resource removes its checks.
-
-```lua
-exports.sky_voice:addChannelCheck(101, function(serverId)
-    return IsPlayerAceAllowed(serverId, "sky_voice.radio.101")
-end)
-```
-
-`addChannelCheck` returns `false, "invalid_setting"` for invalid input and no value on success. `removeChannelCheck` returns no value.
-
-</details>
+[API documentation on Sky Systems](https://www.sky-systems.net/docs/scripts/voice-system/api)
 
 ### Voice state
 
-| Field | Value |
-| --- | --- |
-| `backend` | `"legacy"`, `"enhanced"` or `"teamspeak"`. |
-| `mode` and `mode_name` | One-based server preset index and stable preset name. |
-| `distance` | Speaking distance in metres from the server preset or override. |
-| `proximity_overridden` | Boolean indicating a server-side distance override. |
-| `radio`, `secondary_radio` and `call` | Primary radio, secondary radio and call channel IDs. `0` means the player has no channel of that type. |
-| `radio_receive` | On supported Enhanced builds and in TeamSpeak mode, a table with boolean `radio` and `secondary_radio` receive preferences. |
-| `call_muted` | Whether the player's microphone is muted for their active call. |
-| `transmitting` | Boolean indicating server-confirmed primary radio push-to-talk. |
-| `teamspeak_connected` and `secondary_transmitting` | Active plugin link and secondary radio PTT in TeamSpeak mode. |
-| `muted` | Server mute flag. |
-| `mute_duration` | Applied mute duration in seconds, or `0` for an indefinite mute. Present while muted. |
-| `mute_reason` | Reason for the active server mute, if supplied. |
-| `megaphone` | Active megaphone or microphone profile, or `"custom"` for a numeric range. Omitted while inactive. |
-| `megaphone_station` | ID of the active fixed microphone, if any. |
-| `interactive_station` | ID of the active microphone controlled by the resource's built-in world interaction. |
-| `bucket` | Current OneSync routing bucket. |
-| `error` | An [initialization error](#initialization-errors) when the client cannot initialize voice. |
-| `error_detail` | Optional reason for `voice_conflict` in TeamSpeak mode. `saltychat_active`, `yaca_active` or `teamspeak_native_conflict`. |
-
-On Legacy, local pma distance overrides and mode lists take precedence in the client. Read `LocalPlayer.state.proximity` for the effective local range.
+Use [the shared state reference](api/shared.md#voice-state) for the player's current range, channels, device speakers and TeamSpeak connection.
 
 ### Initialization errors
 
-| Code | Meaning |
-| --- | --- |
-| `voice_conflict` | Another voice provider is running or Enhanced's native voice is enabled in the TeamSpeak profile. |
-| `voice_disabled` | Server voice chat is disabled on Enhanced. |
-| `mumble_enabled` | Enhanced is using Mumble compatibility. |
-| `artifact_unsupported` | The server artifact lacks the required Enhanced voice natives. |
-| `capacity` | Enhanced could not allocate a proximity channel for the player. |
-| `not_ready` | The voice session is still connecting. The client retries automatically. Reopen Voice Settings to retry if the notice persists. |
+See [initialization errors](api/shared.md#initialization-errors) and the [TeamSpeak player setup](teamspeak_plugin/README.md#player-setup).
 
 ## Events
 
-The events below belong to the FiveM resource and apply to both voice providers. See [TeamSpeak-only events and exports](teamspeak_plugin/README.md#teamspeak-only-api) for plugin connection, microphone and output state.
-
 ### Sky Voice client events
 
-Register these listeners in a client script that depends on `sky_voice`.
+Start with [shared client events](api/shared.md#client-events) and [shared server events](api/shared.md#server-events). The backend pages include [Legacy local mode events](api/legacy.md#client-events), [Enhanced state examples](api/enhanced.md#client-events) and [TeamSpeak status and signal events](api/teamspeak.md#client-events).
 
-```lua
-local function showVoiceState(state)
-    if not state or state.error then return end
+### Radio access checks
 
-    local proximity = LocalPlayer.state.proximity
-    local distance = proximity and proximity.distance or state.distance
-    print(("Radio %s, range %.1f m"):format(state.radio, distance))
-end
-
-AddEventHandler("sky_voice:stateChanged", showVoiceState)
-showVoiceState(exports.sky_voice:getVoiceState())
-
-AddEventHandler("sky_voice:profileChanged", function()
-    print("Server voice profile received")
-end)
-
-AddEventHandler("sky_voice:localModesChanged", function()
-    print("Legacy local presets or range override changed")
-end)
-
-AddEventHandler("sky_voice:adminChanged", function(readId)
-    -- readId is present for an explicit administration read.
-    print("Voice administration updated", readId)
-end)
-```
-
-<details>
-<summary>Sky Voice transport and NUI</summary>
-
-Sky Voice uses this transport for synchronization, push-to-talk and its settings menu. Resource integrations use the [Sky Voice API](#sky-voice-api) and the local client events above.
-
-#### Client requests
-
-Each call below belongs in its own action handler. The server echoes the request ID for settings and profile saves so the client can match the response.
-
-```lua
--- Initial sync. The preferred preset and Enhanced reception settings are optional.
-TriggerServerEvent("sky_voice:ready", 2, { radio = true, secondary_radio = true })
-
--- Choose preset 2, join radio 101 or leave the active call with 0.
-TriggerServerEvent("sky_voice:settings", 1, "mode", 2)
-TriggerServerEvent("sky_voice:settings", 2, "radio", 101)
-TriggerServerEvent("sky_voice:settings", 3, "call", 0)
-
--- Enhanced reception. The slot is "radio" or "secondary_radio".
-TriggerServerEvent("sky_voice:settings", 4, "radio_receive", { slot = "secondary_radio", enabled = false })
-
--- Send true on press and false on release.
-TriggerServerEvent("sky_voice:ptt", true)
-TriggerServerEvent("sky_voice:ptt", false)
-
--- Read the admin profile with an optional read ID.
-TriggerServerEvent("sky_voice:admin:read", 1)
-
--- Save edits using the current revision when in-game range editing is enabled.
-local function saveVoiceProfile(requestId, profile)
-    TriggerServerEvent("sky_voice:admin:save", requestId, {
-        revision = profile.revision,
-        modes = profile.modes,
-        default_mode = profile.default_mode,
-        public_radio_limit = profile.public_radio_limit -- Optional. Omit to keep the current policy.
-    })
-end
-```
-
-#### Client listeners for server messages
-
-```lua
-RegisterNetEvent("sky_voice:state", function(state, requestId, failure)
-    if source ~= 65535 then return end
-    print("Voice state received", state.backend, requestId, failure)
-end)
-
-RegisterNetEvent("sky_voice:profile", function(profile)
-    if source ~= 65535 then return end
-    print("Voice profile received", profile.revision, profile.default_mode)
-end)
-
-RegisterNetEvent("sky_voice:admin:state", function(profileOrFalse, requestId, failure, readId)
-    if source ~= 65535 then return end
-    print("Admin profile available", profileOrFalse ~= false, requestId, failure, readId)
-end)
-
--- Legacy audio rosters and secondary radio snapshots on either edition.
-RegisterNetEvent("sky_voice:roster", function(kind, room, members)
-    if source ~= 65535 then return end
-    for serverId, active in pairs(members) do
-        print("Roster member", kind, room, serverId, active)
-    end
-end)
-
-RegisterNetEvent("sky_voice:member", function(kind, room, serverId, active)
-    if source ~= 65535 then return end
-    -- active is nil when a member leaves. A false value means the member is idle.
-    print("Voice member update", kind, room, serverId, active)
-end)
-```
-
-#### NUI callbacks
-
-```js
-async function postVoice(route, payload = {}) {
-    const response = await fetch(`https://${GetParentResourceName()}/${route}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=UTF-8" },
-        body: JSON.stringify(payload)
-    });
-    return response.json();
-}
-
-// Examples for separate events in the settings menu.
-// await postVoice("ready");
-// await postVoice("close");
-// await postVoice("change", { kind: "mode", value: 2 });
-// await postVoice("change", { kind: "hud", value: { key: "range_enabled", value: true } });
-// await postVoice("change", { kind: "admin", value: profile });
-// await postVoice("change", { kind: "radio_receive", value: { slot: "radio", enabled: true } });
-// await postVoice("volume", { kind: "call", value: 80 });
-// await postVoice("radioOutput", { kind: "secondary_radio", value: "right" });
-```
-
-`volume` accepts `radio` or `call` and a percentage from 0 to 100 on Legacy. `radioOutput` accepts `radio` or `secondary_radio` and `left`, `center` or `right` on Legacy with native audio enabled.
-
-#### Messages received in the browser
-
-```js
-window.addEventListener("message", ({ data }) => {
-    switch (data?.action) {
-        case "sky_voice:settings":
-            console.log("Voice settings", data.open, data.state, data.labels);
-            break;
-        case "sky_voice:rangeHud":
-            console.log("Voice HUD", data.visible, data.label, data.distance, data.radio, data.secondary_radio, data.call);
-            break;
-        case "sky_voice:muteHud":
-            console.log("Mute notice", data.visible, data.position, data.duration, data.reason, data.labels);
-            break;
-        case "sky_voice:radioClick":
-            console.log("Radio click", data.active, data.volume);
-            break;
-    }
-});
-```
-
-Mute duration is in seconds. Radio click volume runs from 0 to 1.
-
-</details>
+See [register a check for a frequency](api/shared.md#radio).
 
 ## Player state bags
 
-Read `LocalPlayer.state` for the local client or `Player(serverId).state` on the server. Use exports for radio, call and mute assignments.
-
-| Key | Value |
-| --- | --- |
-| `proximity` | Effective client range as `{ index, distance, mode }`. `index` is one-based, `distance` is in metres and `mode` is the display label, including `"Custom"` for overrides. |
-| `radioChannel` and `callChannel` | Current channel IDs, or `0` when the player has no channel of that type. |
-| `radioActive` | Boolean indicating radio transmission. |
-| `muted` | Boolean indicating a server mute. |
-| `disableRadio` | Integer bitmask. `0` allows radio push-to-talk when other checks pass. |
-| `voiceIntent` | `"speech"` by default. The Legacy `voice_intent` command can set `"speech"` or `"music"`. |
-| `assignedChannel` | Default per-player Mumble channel, set to the player's server ID on Legacy. |
-| `radio`, `call`, `click_on`, `click_off` | Local volume preferences as percentages. |
-
-Sky Voice also reads `isDead` to block local radio push-to-talk. On Legacy, it reads `disableProximity` to skip proximity targeting and `submix` to choose a registered custom effect for nearby voices.
+See [player state bags](api/shared.md#player-state-bags) for replicated values and the Legacy and TeamSpeak-specific fields.
 
 ## Community and license
 

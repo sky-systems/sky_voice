@@ -1,29 +1,16 @@
 local held = false
 local active_channel
 local active_slot
-local worker = false
+local worker
 local radio_active = false
-local active_animation
 VoiceClient.radio_enabled = true
-VoiceClient.radio_animation = { dict = "random@arrests", clip = "generic_radio_chatter" }
-VoiceClient.mic_clicks = GetResourceKvpString("mic_clicks") ~= "false"
 
-local function report_activity(active)
+local function report_activity(active, slot)
     if active == radio_active then return end
     radio_active = active
+    TriggerEvent("sky_voice:radioActivity", active, slot)
     TriggerEvent("pma-voice:radioActive", active)
-    if VoiceClient.mic_clicks then
-        local volume = VoiceClient.volumes[active and "click_on" or "click_off"]
-        SendNUIMessage({ action = "sky_voice:radioClick", active = active, volume = volume / 100 })
-    end
-end
-
-local function stop_animation()
-    if not active_animation then return end
-    local animation = active_animation
-    active_animation = nil
-    if animation.ped then StopAnimTask(animation.ped, animation.dict, animation.clip, -4.0) end
-    RemoveAnimDict(animation.dict)
+    VoiceClient.PlayMicClick(active)
 end
 
 local function set_teamspeak_radio_held(active)
@@ -36,11 +23,12 @@ function VoiceClient.ReleaseRadio()
     if not held then return end
     local slot = active_slot
     held = false
+    worker = nil
     active_channel = nil
     active_slot = nil
     set_teamspeak_radio_held(false)
     TriggerServerEvent("sky_voice:ptt", false, slot)
-    report_activity(false)
+    report_activity(false, slot)
 end
 
 local function disabled()
@@ -50,7 +38,7 @@ end
 
 local function start_radio(slot)
     local state = VoiceClient.state
-    if held or VoiceClient.settings_open or not state or state.error or state.muted or state[slot] == 0
+    if held or VoiceClient.settings_open or VoiceClient.test_open or not state or state.error or state.muted or state[slot] == 0
         or disabled() then return end
     if (state.backend == "legacy" and not LegacyVoice.ready)
         or (state.backend == "teamspeak" and not state.teamspeak_connected) then return end
@@ -62,34 +50,47 @@ local function start_radio(slot)
     TriggerServerEvent("sky_voice:ptt", true, slot)
 end
 
+function VoiceClient.CompatibleRadioTalking(slot, active)
+    if active == true then
+        start_radio(slot)
+    elseif active == false and active_slot == slot then
+        VoiceClient.ReleaseRadio()
+    end
+end
+
+local function configured_slot(slot)
+    if slot == "radio" then return VoiceClient.compatible_radio_primary or slot end
+    local configured = VoiceClient.compatible_radio_secondary
+    if configured == nil then return slot end
+    return configured
+end
+
 local function bind_radio(slot, command, key, label)
     local press = "+" .. command
-    RegisterCommand(press, function() start_radio(slot) end, false)
+    RegisterCommand(press, function()
+        local target = configured_slot(slot)
+        if target then start_radio(target) end
+    end, false)
     RegisterCommand("-" .. command, function()
-        if active_slot == slot then VoiceClient.ReleaseRadio() end
+        if active_slot == configured_slot(slot) then VoiceClient.ReleaseRadio() end
     end, false)
     RegisterKeyMapping(press, ("Voice · %s (%s)"):format(label, VoiceText.voice_ptt), "keyboard", key)
     return press
 end
 
-local controls = Config.Provider == "teamspeak" and Config.TeamSpeak.Controls
-local primary = controls and controls.PrimaryRadio
-local primary_command = primary and primary.Command or Config.Commands.Radio
-local primary_key = primary and primary.Key or Config.radio_key
-local radio_command = bind_radio("radio", primary_command, GetConvar("voice_defaultRadio", primary_key), VoiceText.primary_radio)
-
-if controls then
-    local secondary = controls.SecondaryRadio
-    bind_radio("secondary_radio", secondary.Command, secondary.Key, VoiceText.secondary_radio)
-end
+local radio_commands = {
+    radio = bind_radio("radio", Config.Commands.Radio, GetConvar("voice_defaultRadio", Config.radio_key), VoiceText.primary_radio),
+    secondary_radio = bind_radio("secondary_radio", Config.Commands.SecondaryRadio or "voice_radio_secondary",
+        Config.secondary_radio_key or "", VoiceText.secondary_radio)
+}
 
 local function transmitting(state)
     if active_slot == "secondary_radio" then return state.secondary_transmitting end
     return state.transmitting
 end
 
-exports("getRadioCommand", function()
-    return radio_command
+exports("getRadioCommand", function(slot)
+    return radio_commands[slot or "radio"]
 end)
 
 AddEventHandler("sky_voice:stateChanged", function()
@@ -100,30 +101,21 @@ AddEventHandler("sky_voice:stateChanged", function()
     end
     if worker or not held or not transmitting(state) then return end
 
-    worker = true
-    report_activity(true)
+    local current = {}
+    worker = current
+    local slot = active_slot
+    report_activity(true, slot)
     CreateThread(function()
-        local animation = VoiceClient.radio_animation
-        local animate = not VoiceClient.radio_anim_disabled and GetConvarInt("voice_enableRadioAnim", 1) == 1
         local next_check = 0
-        if animate then
-            active_animation = { dict = animation.dict, clip = animation.clip }
-            RequestAnimDict(animation.dict)
-        end
-        while held and transmitting(VoiceClient.state) do
+        while worker == current and transmitting(VoiceClient.state) do
             local now = GetGameTimer()
-            if VoiceClient.settings_open or IsPauseMenuActive()
+            if VoiceClient.settings_open or VoiceClient.test_open or IsPauseMenuActive()
                 or (VoiceClient.state.backend == "legacy" and not LegacyVoice.ready)
                 or (now >= next_check and disabled()) then
                 VoiceClient.ReleaseRadio()
                 break
             end
             if now >= next_check then next_check = now + 200 end
-            if active_animation and not active_animation.ped and HasAnimDictLoaded(animation.dict) then
-                local ped = PlayerPedId()
-                active_animation.ped = ped
-                TaskPlayAnim(ped, animation.dict, animation.clip, 4.0, -4.0, -1, 49, 0.0, false, false, false)
-            end
 
             if VoiceClient.state.backend == "teamspeak" then
                 Wait(50)
@@ -134,12 +126,14 @@ AddEventHandler("sky_voice:stateChanged", function()
                 Wait(0)
             end
         end
-        stop_animation()
-        report_activity(false)
-        worker = false
+        if worker == current then
+            worker = nil
+            report_activity(false, slot)
+        end
     end)
 end)
 
 AddEventHandler("onClientResourceStop", function(name)
-    if name == GetCurrentResourceName() then stop_animation() end
+    if name ~= GetCurrentResourceName() then return end
+    VoiceClient.ReleaseRadio()
 end)

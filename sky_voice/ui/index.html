@@ -5,10 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Voice Settings</title>
     <link rel="stylesheet" href="settings.css">
+    <link rel="stylesheet" href="voice-connection.css">
+    <script defer src="voice-connection.js"></script>
     <script defer src="settings.js"></script>
-    <script defer src="teamspeak.js"></script>
+    <script defer src="management-map.js"></script>
+    <script defer src="management.js"></script>
+    <script defer src="voice-test.js"></script>
 </head>
 <body>
+    <aside id="voice-connection" class="voice-connection" role="status" aria-atomic="true" hidden>
+        <section class="voice-connection-panel" aria-labelledby="voice-connection-title">
+            <header class="voice-connection-header">
+                <span class="voice-connection-symbol" aria-hidden="true">
+                    <span class="voice-connection-wave"><i></i><i></i><i></i><i></i></span>
+                    <i class="voice-connection-break"></i>
+                    <span class="voice-connection-wave voice-connection-wave--quiet"><i></i><i></i><i></i></span>
+                </span>
+                <div class="voice-connection-copy">
+                    <h2 id="voice-connection-title"></h2>
+                    <p id="voice-connection-description" hidden></p>
+                </div>
+            </header>
+            <div id="voice-connection-details" class="voice-connection-details" hidden>
+                <ol id="voice-connection-tips" role="list" hidden></ol>
+                <dl id="voice-connection-info" class="voice-connection-info" hidden>
+                    <dt></dt>
+                    <dd><bdi></bdi></dd>
+                </dl>
+                <p id="voice-connection-help" hidden></p>
+            </div>
+            <p id="voice-connection-lock" class="voice-connection-lock" hidden><kbd>Esc</kbd><span></span></p>
+        </section>
+    </aside>
     <aside id="station-hint" class="station-hint" role="status" hidden>
         <kbd id="station-hint-key" hidden>E</kbd>
         <span id="station-hint-text"></span>
@@ -42,6 +70,32 @@
             </dl>
         </div>
     </div>
+    <main id="voice-test" class="overlay" hidden>
+        <section class="panel test-panel" role="dialog" aria-modal="true" aria-labelledby="test-title">
+            <header class="topbar">
+                <h1 id="test-title"></h1>
+                <button id="test-close" class="close" type="button"></button>
+            </header>
+            <div class="content">
+                <section class="group" aria-labelledby="test-players-title">
+                    <div class="group-heading">
+                        <h2 id="test-players-title"></h2>
+                        <button id="test-refresh" type="button" class="small-action"></button>
+                    </div>
+                    <div id="test-players" class="test-players"></div>
+                </section>
+                <section class="group" aria-labelledby="test-section-title">
+                    <div class="setting-row">
+                        <label for="test-section" id="test-section-title"></label>
+                        <select id="test-section"></select>
+                    </div>
+                    <div id="test-fields"></div>
+                    <div id="test-actions" class="test-actions"></div>
+                </section>
+                <p id="test-feedback" class="feedback" role="status" hidden></p>
+            </div>
+        </section>
+    </main>
     <main id="settings" class="overlay" hidden>
         <section class="panel" role="dialog" aria-modal="true" aria-labelledby="title">
             <header class="topbar">
@@ -82,6 +136,23 @@
                                 <input id="call-volume" name="call" type="range" min="0" max="100">
                                 <output for="call-volume"></output>
                             </div>
+                            <div id="teamspeak-playback" class="radio-outputs" hidden>
+                                <div class="setting-row">
+                                    <label for="spatial-voice" data-label="spatial_voice"></label>
+                                    <select id="spatial-voice" name="spatial_voice">
+                                        <option value="on" data-label="output_spatial_stereo"></option>
+                                        <option value="off" data-label="output_mono"></option>
+                                    </select>
+                                </div>
+                                <div class="setting-row">
+                                    <label for="call-output" data-label="call_output"></label>
+                                    <select id="call-output" name="call">
+                                        <option value="center" data-label="output_stereo"></option>
+                                        <option value="left" data-label="output_left"></option>
+                                        <option value="right" data-label="output_right"></option>
+                                    </select>
+                                </div>
+                            </div>
                             <div id="radio-outputs" class="radio-outputs" hidden>
                                 <div class="setting-row">
                                     <label for="radio-output" data-label="radio_output"></label>
@@ -101,21 +172,14 @@
                                 </div>
                             </div>
                         </div>
-                        <section id="radio-reception" class="group" aria-labelledby="radio-reception-title" hidden>
-                            <h2 id="radio-reception-title" data-label="radio_receive"></h2>
-                            <div class="radio-outputs">
-                                <div class="setting-row">
-                                    <span id="primary-radio-label" data-label="primary_radio"></span>
-                                    <button type="button" class="small-action radio-switch" data-radio-slot="radio"
-                                        aria-labelledby="primary-radio-label" aria-pressed="true"></button>
-                                </div>
-                                <div class="setting-row">
-                                    <span id="secondary-radio-label" data-label="secondary_radio"></span>
-                                    <button type="button" class="small-action radio-switch" data-radio-slot="secondary_radio"
-                                        aria-labelledby="secondary-radio-label" aria-pressed="true"></button>
-                                </div>
-                            </div>
-                        </section>
+                        <div class="group setting-row">
+                            <label for="mic-click-mode" data-label="mic_clicks"></label>
+                            <select id="mic-click-mode">
+                                <option value="script" data-label="mic_click_script"></option>
+                                <option value="always" data-label="mic_click_always"></option>
+                                <option value="never" data-label="disabled"></option>
+                            </select>
+                        </div>
                     </div>
                     <section id="hud-settings" class="group" aria-labelledby="hud-title" hidden>
                         <div class="group-heading">
@@ -154,6 +218,57 @@
                 </div>
 
                 <div id="server-panel" role="tabpanel" aria-labelledby="server-tab" hidden>
+                    <section class="group" id="voice-management" aria-labelledby="admin-players-title">
+                        <div class="admin-layout">
+                            <section class="admin-roster" aria-labelledby="admin-players-title">
+                                <h2 id="admin-players-title" data-management="players"></h2>
+                                <div class="admin-search-row">
+                                    <label for="admin-search" class="visually-hidden" data-management="search"></label>
+                                    <input id="admin-search" class="admin-control" type="search" autocomplete="off" spellcheck="false">
+                                    <button id="admin-refresh" class="admin-control admin-button" type="button" data-management="refresh"></button>
+                                </div>
+                                <div id="admin-players" class="admin-players"></div>
+                            </section>
+                            <section id="admin-map-panel" aria-labelledby="admin-map-title" hidden>
+                                <div class="group-heading admin-map-heading">
+                                    <h2 id="admin-map-title" data-management="map"></h2>
+                                    <label id="admin-towers-toggle" class="admin-towers" hidden>
+                                        <input id="admin-show-towers" type="checkbox" checked>
+                                        <span data-management="towers"></span>
+                                    </label>
+                                </div>
+                                <div class="admin-map-viewport">
+                                    <canvas id="admin-map" tabindex="0" role="img" aria-labelledby="admin-map-title" aria-describedby="admin-map-help"></canvas>
+                                    <div id="admin-map-controls" class="admin-map-controls" role="group" data-management-aria="map_controls">
+                                        <button class="admin-control admin-button" type="button" data-map-action="out" data-management-aria="zoom_out">−</button>
+                                        <button class="admin-control admin-button" type="button" data-map-action="in" data-management-aria="zoom_in">+</button>
+                                        <button class="admin-control admin-button" type="button" data-map-action="overview" data-management="overview"></button>
+                                    </div>
+                                    <p id="admin-map-unavailable" class="admin-map-unavailable" role="status" data-management="map_unavailable" hidden></p>
+                                </div>
+                                <p id="admin-map-help" class="visually-hidden" data-management="map_help"></p>
+                                <p id="admin-map-selection" class="admin-map-selection"></p>
+                            </section>
+                        </div>
+                        <form id="admin-mute-form" class="admin-mute" aria-labelledby="admin-selected" hidden>
+                            <div class="admin-selection-heading">
+                                <p id="admin-selected" class="admin-selected"></p>
+                                <p id="admin-current-reason" class="admin-field-help" hidden></p>
+                            </div>
+                            <div class="admin-mute-fields">
+                                <label><span data-management="seconds"></span>
+                                    <input id="admin-mute-duration" class="admin-control" type="number" min="0" max="86400" step="1" value="900" aria-describedby="admin-duration-help" required></label>
+                                <label><span data-management="reason"></span>
+                                    <input id="admin-mute-reason" class="admin-control" type="text" maxlength="160" autocomplete="off"></label>
+                                <div class="admin-mute-actions">
+                                    <button id="admin-unmute" class="admin-control admin-button" type="button" data-management="unmute" hidden></button>
+                                    <button id="admin-mute" class="admin-control admin-button primary" type="submit" data-management="mute"></button>
+                                </div>
+                            </div>
+                            <p id="admin-duration-help" class="admin-field-help" data-management="duration_help"></p>
+                        </form>
+                        <p id="admin-result" class="feedback" role="status" hidden></p>
+                    </section>
                     <form id="server-form">
                         <section class="group" aria-labelledby="distances-title">
                             <div class="group-heading">

@@ -49,11 +49,13 @@ const playback = document.getElementById("playback");
 const secondaryVolumeRow = document.getElementById("secondary-radio-volume-row");
 const secondaryVolumeLabel = document.getElementById("secondary-radio-volume-label");
 const radioOutputs = document.getElementById("radio-outputs");
-const radioReception = document.getElementById("radio-reception");
-const receiveButtons = radioReception.querySelectorAll("button");
+const teamSpeakPlayback = document.getElementById("teamspeak-playback");
+const micClickMode = document.getElementById("mic-click-mode");
 const playbackFields = Array.from(playback.querySelectorAll("input, select"), (input) => {
     const reading = playback.querySelector(`output[for="${input.id}"]`);
-    return { input, reading, key: reading ? input.name : input.name + "_output" };
+    if (reading) return { input, reading, key: input.name, callback: "volume" };
+    if (input.name === "spatial_voice") return { input, key: input.name, callback: "spatialVoice" };
+    return { input, key: input.name + "_output", callback: "playbackOutput" };
 });
 
 let data;
@@ -62,8 +64,9 @@ let busy = false;
 let pane = "personal";
 let modeButtons = [];
 let modeDraft = [];
-let clickAudio;
+const clickAudio = {};
 let teamspeakStatus;
+let monitorConnection = false;
 
 async function post(route, payload = {}) {
     const response = await fetch("https://" + GetParentResourceName() + "/" + route, {
@@ -95,13 +98,16 @@ function renderVoiceStatus({ state, labels, teamspeak }) {
 window.addEventListener("sky_voice:teamspeakStatus", ({ detail }) => {
     teamspeakStatus = detail;
     if (data?.open) renderVoiceStatus(data);
+    if (monitorConnection) {
+        post("voiceConnectionDiagnostic", { status: detail ?? false }).catch(() => {});
+    }
 });
 
 function setBusy(value) {
     busy = value;
     controls.setAttribute("aria-busy", String(value));
     for (const button of modeButtons) button.disabled = value;
-    for (const button of receiveButtons) button.disabled = value;
+    micClickMode.disabled = value;
     for (const input of hudInputs) input.disabled = value;
     hudReset.disabled = value;
     for (const field of serverForm.elements) field.disabled = value;
@@ -115,8 +121,13 @@ function setBusy(value) {
 function showPane(next) {
     pane = next === "server" && data.admin ? "server" : "personal";
     const showServer = pane === "server";
-    footer.classList.toggle("footer-admin", showServer);
-    saveActions.hidden = !showServer;
+    footer.classList.toggle("footer-admin", showServer && data.admin.can_edit_ranges);
+    saveActions.hidden = !showServer || !data.admin.can_edit_ranges;
+    serverForm.hidden = !showServer || !data.admin.can_edit_ranges;
+    view.classList.toggle("management-open", showServer);
+    window.dispatchEvent(new CustomEvent("sky_voice:managementPane", {
+        detail: { active: showServer && data.open, labels: data.management_labels, errors: data.labels.errors, map: showServer && data.admin.map }
+    }));
     const heading = showServer ? data.labels.management_title : data.labels.settings_title;
     if (title.textContent !== heading) {
         title.textContent = heading;
@@ -254,7 +265,10 @@ function render(message) {
         saveStatus.hidden = true;
         if (!wasOpen) gameSettings.open = false;
     }
-    if (!message.open) return;
+    if (!message.open) {
+        window.dispatchEvent(new CustomEvent("sky_voice:managementPane", { detail: { active: false } }));
+        return;
+    }
 
     const { state, labels, open_admin: openAdmin } = message;
     tabs.hidden = !message.admin;
@@ -272,21 +286,14 @@ function render(message) {
     secondaryVolumeRow.hidden = !message.teamspeak;
     secondaryVolumeLabel.textContent = message.teamspeak?.secondary_volume || "";
     radioOutputs.hidden = !message.playback?.radio_output;
+    teamSpeakPlayback.hidden = !message.teamspeak;
     for (const field of playbackFields) {
         const value = message.playback?.[field.key];
         if (value !== undefined && !field.input.disabled && (!wasOpen || document.activeElement !== field.input)) {
             setPlaybackField(field, value);
         }
     }
-    const reception = state?.radio_receive;
-    radioReception.hidden = !reception;
-    if (reception) {
-        for (const button of receiveButtons) {
-            const enabled = reception[button.dataset.radioSlot];
-            button.setAttribute("aria-pressed", String(enabled));
-            button.textContent = enabled ? labels.enabled : labels.disabled;
-        }
-    }
+    micClickMode.value = message.mic_click_mode || "script";
 
     if (state && !state.error) {
         for (const [index, button] of modeButtons.entries()) {
@@ -313,6 +320,7 @@ async function change(kind, value) {
         if (session === currentSession) {
             showError(result.ok ? undefined : result.error);
             if (result.ok && kind === "hud") data.hud = result.hud;
+            if (result.ok && kind === "mic_click_mode") data.mic_click_mode = value;
             if (result.ok && kind === "admin") {
                 saveStatus.textContent = data.labels.saved;
                 saveStatus.hidden = false;
@@ -323,6 +331,7 @@ async function change(kind, value) {
     } finally {
         if (session === currentSession) {
             if (kind === "hud") renderHudSettings(data.hud);
+            if (kind === "mic_click_mode") micClickMode.value = data.mic_click_mode || "script";
             setBusy(false);
         }
     }
@@ -358,7 +367,7 @@ addDistance.addEventListener("click", () => {
 });
 serverForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!data.admin) return;
+    if (!data.admin?.can_edit_ranges) return;
     change("admin", {
         modes: modeDraft.map((mode) => ({ name: mode.name, label: mode.label || undefined, distance: mode.distance })),
         default_mode: Number(defaultMode.value),
@@ -373,13 +382,7 @@ for (const input of hudInputs) {
         change("hud", { key: input.name, value });
     });
 }
-for (const button of receiveButtons) {
-    button.addEventListener("click", () => {
-        const slot = button.dataset.radioSlot;
-        const enabled = data.state?.radio_receive?.[slot];
-        if (typeof enabled === "boolean") change("radio_receive", { slot, enabled: !enabled });
-    });
-}
+micClickMode.addEventListener("change", () => change("mic_click_mode", micClickMode.value));
 view.addEventListener("click", (event) => {
     if (event.target === view) closeSettings();
 });
@@ -390,14 +393,14 @@ function setPlaybackField({ input, reading }, value) {
 }
 
 for (const field of playbackFields) {
-    const { input, reading, key } = field;
+    const { input, reading, key, callback } = field;
     if (reading) input.addEventListener("input", () => { reading.value = input.value + "%"; });
     input.addEventListener("change", async () => {
         const value = reading ? Number(input.value) : input.value;
         const currentSession = session;
         input.disabled = true;
         try {
-            const result = await post(reading ? "volume" : "radioOutput", { kind: input.name, value });
+            const result = await post(callback, { kind: input.name, value });
             if (session === currentSession && data.playback) {
                 if (result.ok) data.playback[key] = value;
                 showError(result.ok ? undefined : result.error);
@@ -500,9 +503,22 @@ function renderMuteHud({ visible, position, duration, reason, labels }) {
     layoutHud();
 }
 
+let teamspeakBridge;
+let teamspeakActive = false;
+
 window.addEventListener("message", (event) => {
     if (!event.data) return;
-    if (event.data.action === "sky_voice:settings") {
+    if (event.data.action === "sky_voice:teamspeak:discover") {
+        teamspeakActive = event.data.active === true;
+        monitorConnection = event.data.monitorConnection === true;
+        if (teamspeakActive && !teamspeakBridge) {
+            teamspeakBridge = import("./teamspeak.js").catch((error) => {
+                teamspeakBridge = undefined;
+                console.error("[sky_voice] Could not load the TeamSpeak bridge.", error);
+            });
+        }
+        teamspeakBridge?.then((bridge) => bridge?.setActive(teamspeakActive));
+    } else if (event.data.action === "sky_voice:settings") {
         render(event.data);
     } else if (event.data.action === "sky_voice:stationHint") {
         const { text, key } = event.data;
@@ -516,19 +532,14 @@ window.addEventListener("message", (event) => {
         renderRangeHud(event.data);
     } else if (event.data.action === "sky_voice:muteHud") {
         renderMuteHud(event.data);
-    } else if (event.data.action === "sky_voice:radioClick" && event.data.volume > 0 && window.AudioContext) {
-        clickAudio = clickAudio || new AudioContext();
-        if (clickAudio.state === "suspended") clickAudio.resume().catch(() => {});
-        const tick = clickAudio.createOscillator();
-        const volume = clickAudio.createGain();
-        const now = clickAudio.currentTime;
-        tick.type = "triangle";
-        tick.frequency.value = event.data.active ? 1450 : 1050;
-        volume.gain.setValueAtTime(event.data.volume * 0.11, now);
-        volume.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
-        tick.connect(volume).connect(clickAudio.destination);
-        tick.start(now);
-        tick.stop(now + 0.04);
+    } else if (event.data.action === "sky_voice:radioClick") {
+        const { active, volume } = event.data;
+        if (!Number.isFinite(volume) || volume <= 0 || volume > 1) return;
+        const cue = active ? "start" : "end";
+        const audio = clickAudio[cue] ??= new Audio(`audio/mic-click-${cue}.wav`);
+        audio.volume = volume;
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
     }
 });
 

@@ -37,19 +37,20 @@ local function channel_defaults()
     return enhanced_channels
 end
 
-function VoiceChannels.Notify(room, player_src, active, added)
+function VoiceChannels.Notify(room, player_src, active, added, secondary)
     local radio = room.kind == "radio"
     local talking_changed = radio and active ~= nil and not added
     local first = next(room.members)
     local has_peers = first and (first ~= player_src or next(room.members, first) ~= nil)
-    local has_listeners = room.listeners and next(room.listeners) ~= nil
+    local first_listener = room.listeners and next(room.listeners)
+    local has_listeners = first_listener and (first_listener ~= player_src or next(room.listeners, first_listener) ~= nil)
     if not has_peers and not talking_changed and not has_listeners then return end
 
-    -- Pack once per event, using the same transport as TriggerClientEvent.
-    local member_payload = (has_listeners or (not VoiceServer.enhanced and has_peers))
+    -- Both radio slots share a roster. PMA events still describe the primary slot.
+    local member_payload = (has_listeners or (has_peers and (radio or not VoiceServer.enhanced)))
         and msgpack.pack_args(room.kind, room.id, player_src, active)
     local event, payload
-    if has_peers or talking_changed then
+    if not secondary and (has_peers or talking_changed) then
         if active == nil then
             event = leave_events[room.kind]
             payload = msgpack.pack_args(player_src)
@@ -65,7 +66,7 @@ function VoiceChannels.Notify(room, player_src, active, added)
     local payload_size = payload and #payload
 
     for target in pairs(room.members) do
-        if not VoiceServer.enhanced and member_payload and target ~= player_src then
+        if member_payload and target ~= player_src then
             TriggerClientEventInternal("sky_voice:member", target, member_payload, member_size)
         end
         if payload and (talking_changed or target ~= player_src) then
@@ -83,22 +84,18 @@ function VoiceChannels.SendRoster(player, kind)
     local room = player[kind]
     local members = room and room.members or empty_members
     local id = room and room.id or 0
-    if kind == "secondary_radio" then
-        if room then TriggerClientEvent("sky_voice:roster", player.source, kind, id, members) end
-        return
-    end
-    if not VoiceServer.enhanced then
+    if kind ~= "call" or not VoiceServer.enhanced then
         local roster = members
         if room and room.listeners and next(room.listeners) then
             roster = {}
             for src, active in pairs(members) do roster[src] = active end
-            for src in pairs(room.listeners) do roster[src] = false end
+            for src, active in pairs(room.listeners) do roster[src] = active end
         end
         TriggerClientEvent("sky_voice:roster", player.source, kind, id, roster)
     end
     if kind == "radio" then
         TriggerClientEvent("pma-voice:syncRadioData", player.source, members, room and room.names[player.source] or false)
-    else
+    elseif kind == "call" then
         TriggerClientEvent("pma-voice:syncCallData", player.source, members)
     end
 end
@@ -121,14 +118,15 @@ end
 local function join_replacement(room, replacement)
     for src, active in pairs(room.members) do
         local player = VoiceServer.players[src]
-        if player then EnhancedVoice.JoinRoom(player, replacement, room.kind, player.muted or not active) end
+        if player and not EnhancedVoice.JoinRoom(player, replacement, player.muted or not active) then return false end
     end
-    for src in pairs(room.listeners or empty_members) do
+    for src, active in pairs(room.listeners or empty_members) do
         local player = VoiceServer.players[src]
-        if player and room.members[src] == nil then
-            EnhancedVoice.JoinRoom(player, replacement, "secondary_radio", true)
+        if player and room.members[src] == nil and not EnhancedVoice.JoinRoom(player, replacement, player.muted or not active) then
+            return false
         end
     end
+    return true
 end
 
 function VoiceChannels.SetRoomMode(room, mode, distance)
@@ -146,10 +144,10 @@ function VoiceChannels.SetRoomMode(room, mode, distance)
     local channel = EnhancedVoice.Create(profile.mode, profile.distance)
     if channel == nil then return false, "capacity" end
 
-    local ok, failure = pcall(join_replacement, room, { channel = channel })
-    if not ok then
+    local ok, joined = pcall(join_replacement, room, { channel = channel })
+    if not ok or not joined then
         EnhancedVoice.Delete(channel)
-        print(("[sky_voice] Could not change %s channel mode: %s"):format(room.kind, failure))
+        if not ok then print(("[sky_voice] Could not change %s channel mode: %s"):format(room.kind, joined)) end
         return false, "not_ready"
     end
 
@@ -172,6 +170,7 @@ function VoiceChannels.DeleteIfEmpty(room)
     if next(room.members) or (room.listeners and next(room.listeners)) then return end
     if VoiceServer.enhanced then EnhancedVoice.Delete(room.channel) end
     room.registry[room.id] = nil
+    if room.on_empty then room.on_empty(room) end
 end
 
 function VoiceChannels.Move(player, kind, rooms, id, radio_name)
@@ -186,6 +185,10 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
     end
 
     local player_src = player.source
+    if enhanced and room and not EnhancedVoice.JoinRoom(player, room, kind ~= "call" or player.muted) then
+        VoiceChannels.DeleteIfEmpty(room)
+        return false, "not_ready"
+    end
     if old_room then
         if enhanced then RemovePlayerFromVoiceChannel(old_room.channel, player_src) end
         old_room.members[player_src] = nil
@@ -206,7 +209,6 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
         local active = kind == "call"
         room.members[player_src] = active
         room.names[player_src] = radio_name
-        if enhanced then EnhancedVoice.JoinRoom(player, room, kind, not active or player.muted) end
         VoiceChannels.Notify(room, player_src, active, true)
     end
     return true

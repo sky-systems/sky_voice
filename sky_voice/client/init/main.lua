@@ -4,10 +4,6 @@ local resource = GetCurrentResourceName()
 local mode_key = "proximity_mode_name"
 local previous_preference = Config.modes[GetResourceKvpInt("proximity_mode")]
 local preferred_mode = GetResourceKvpString(mode_key) or (previous_preference and previous_preference.name)
-local preferred_radio_receive = {
-    radio = GetResourceKvpString("radio_receive") ~= "false",
-    secondary_radio = GetResourceKvpString("secondary_radio_receive") ~= "false"
-}
 local next_request = GetGameTimer()
 local pending
 local syncing = false
@@ -32,20 +28,22 @@ function VoiceClient.RefreshProximity()
     end
 
     local distance = state.distance or mode.distance
-    if state.backend == "legacy" then
+    local legacy = state.backend == "legacy" and LegacyVoice
+    if legacy then
         if not state.megaphone and not state.proximity_overridden then
-            distance = LegacyVoice.manual_range or (VoiceClient.local_modes and mode.distance) or distance
+            distance = legacy.manual_range or (VoiceClient.local_modes and mode.distance) or distance
         end
-        LegacyVoice.Apply(state, distance)
+        legacy.Apply(state, distance)
     end
-    local overridden = state.proximity_overridden or LegacyVoice.manual_range
+    local overridden = state.proximity_overridden or (legacy and legacy.manual_range)
     local label = (overridden or state.megaphone) and "Custom" or VoiceClient.ModeLabel(mode)
     if not proximity_state or index ~= proximity_state.index or distance ~= proximity_state.distance
         or label ~= proximity_state.mode then
         local previous = proximity_state
         proximity_state = { index = index, distance = distance, mode = label }
         LocalPlayer.state:set("proximity", proximity_state, true)
-        if previous and index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
+        TriggerEvent("sky_voice:compatibility:range", distance, index - 1)
+        if not previous or index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
     end
     local hud_label = mode.label or localized_mode_names[mode.name] or mode.name
     if state.megaphone and not state.proximity_overridden then
@@ -122,7 +120,7 @@ function VoiceClient.Sync()
         for _, delay in ipairs(sync_delays) do
             if delay > 0 then Wait(delay) end
             if not needs_sync() then break end
-            TriggerServerEvent("sky_voice:ready", preferred_mode, preferred_radio_receive)
+            TriggerServerEvent("sky_voice:ready", preferred_mode)
         end
         syncing = false
     end)
@@ -130,22 +128,16 @@ end
 
 RegisterNetEvent("sky_voice:state", function(state, request_id, failure)
     if source ~= 65535 then return end
+    if state.backend == "legacy" and not state.error and not LegacyVoice then
+        LoadVoiceModule("client/init/proximity.lua")
+    end
     local previous = VoiceClient.state
     VoiceClient.state = state
 
     if not state.error then
-        if pending and pending.id == request_id and not failure then
-            if pending.kind == "mode" then
-                preferred_mode = state.mode_name
-                SetResourceKvp(mode_key, preferred_mode)
-            elseif pending.kind == "radio_receive" and state.radio_receive then
-                for slot, enabled in pairs(state.radio_receive) do
-                    if preferred_radio_receive[slot] ~= enabled then
-                        preferred_radio_receive[slot] = enabled
-                        SetResourceKvp(slot .. "_receive", tostring(enabled))
-                    end
-                end
-            end
+        if pending and pending.id == request_id and pending.kind == "mode" and not failure then
+            preferred_mode = state.mode_name
+            SetResourceKvp(mode_key, preferred_mode)
         end
         if state.backend == "legacy" then
             if previous and previous.radio ~= state.radio then LegacyVoice.SetRoster("radio", {}) end
@@ -181,29 +173,9 @@ RegisterNetEvent("sky_voice:admin:state", function(state, request_id, failure, r
     resolve(request_id, failure)
 end)
 
-RegisterNetEvent("sky_voice:roster", function(kind, room, members)
-    if source ~= 65535 then return end
-    local state = VoiceClient.state
-    if state and state.backend == "legacy" and state[kind] == room then
-        LegacyVoice.SetRoster(kind, members)
-    end
-end)
-
-RegisterNetEvent("sky_voice:member", function(kind, room, player_src, active)
-    if source ~= 65535 then return end
-    local state = VoiceClient.state
-    if state and state.backend == "legacy" then
-        if state[kind] == room then
-            LegacyVoice.SetMember(kind, player_src, active)
-        elseif kind == "radio" and state.secondary_radio == room then
-            LegacyVoice.SetMember("secondary_radio", player_src, active)
-        end
-    end
-end)
-
 local function cycle_mode()
     local state = VoiceClient.state
-    if state and not state.error and not VoiceClient.cycle_disabled and not LegacyVoice.override_cycle
+    if state and not state.error and not VoiceClient.cycle_disabled and not (LegacyVoice and LegacyVoice.override_cycle)
         and GetConvarInt("voice_enableProximityCycle", 1) == 1 then
         local index = VoiceClient.local_mode_index or state.mode
         VoiceClient.SelectMode(index % #(VoiceClient.local_modes or VoiceRanges.modes) + 1)
@@ -211,6 +183,34 @@ local function cycle_mode()
 end
 RegisterCommand(Config.Commands.Cycle, cycle_mode, false)
 RegisterKeyMapping(Config.Commands.Cycle, VoiceText.cycle, "keyboard", GetConvar("voice_defaultCycle", Config.mode_key))
+
+function VoiceClient.GetCapabilities()
+    local state = VoiceClient.state
+    if not state then return VoiceCapabilities.Read(nil, "not_ready") end
+    return VoiceCapabilities.Read(state.backend, state.error or state.teamspeak_error)
+end
+
+exports("getCapabilities", VoiceClient.GetCapabilities)
+
+local function request_setting(kind, value)
+    local response = promise.new()
+    VoiceClient.Request(kind, value, function(result)
+        response:resolve(result)
+    end)
+    local result = Citizen.Await(response)
+    return result.ok, result.error
+end
+
+exports("setSecondaryRadioChannel", function(channel)
+    channel = tonumber(channel)
+    if not channel or not (channel >= 0 and channel < math.huge) then
+        return false, "invalid_setting"
+    end
+    local caps = VoiceClient.GetCapabilities()
+    if not caps.ready then return false, caps.error end
+
+    return request_setting("secondary_radio", channel)
+end)
 
 exports("getVoiceState", function()
     if VoiceClient.state then
@@ -227,7 +227,6 @@ end)
 
 AddEventHandler("onClientResourceStop", function(name)
     if name ~= resource then return end
-    LegacyVoice.Stop()
     if pending and pending.respond then pending.respond({ ok = false, error = "not_ready" }) end
     pending = nil
 end)

@@ -1,9 +1,32 @@
-if Config.Provider ~= "teamspeak" then return end
-
 local resource = GetCurrentResourceName()
 local restore_mumble
 local was_connected = false
 local bridge_enabled = false
+local radio_signals = {}
+
+local acoustics = Config.TeamSpeak.Acoustics
+local sample_rooms = acoustics and ((acoustics.Rooms and acoustics.Rooms.Enabled) or (acoustics.Floors and acoustics.Floors.Enabled))
+    and type(GetInteriorFromEntity) == "function" and type(GetRoomKeyFromEntity) == "function"
+local watching_rooms = false
+local last_inside, last_room
+
+local function watch_rooms()
+    if not sample_rooms or watching_rooms then return end
+    watching_rooms = true
+    CreateThread(function()
+        while was_connected do
+            local ped = PlayerPedId()
+            local inside = GetInteriorFromEntity(ped) ~= 0
+            local room = inside and GetRoomKeyFromEntity(ped) or 0
+            if last_inside ~= inside or last_room ~= room then
+                last_inside, last_room = inside, room
+                TriggerServerEvent("sky_voice:teamspeak:acoustics", inside, room)
+            end
+            Wait(500)
+        end
+        watching_rooms = false
+    end)
+end
 
 RegisterNetEvent("sky_voice:teamspeak:status", function(talking, mic, sound)
     if source ~= 65535 then return end
@@ -11,7 +34,25 @@ RegisterNetEvent("sky_voice:teamspeak:status", function(talking, mic, sound)
     TriggerEvent("sky_voice:teamspeak:statusChanged", {
         talking = talking, microphone_enabled = mic, output_enabled = sound
     })
+    VoiceClient.RefreshTeamSpeakVoice()
 end)
+
+RegisterNetEvent("sky_voice:teamspeak:radioSignal", function(primary, secondary)
+    if source ~= 65535 then return end
+    radio_signals = { radio = primary or nil, secondary_radio = secondary or nil }
+    TriggerEvent("sky_voice:radioSignalChanged", primary, secondary)
+end)
+
+function VoiceClient.ReadRadioSignal(slot)
+    slot = slot or "radio"
+    local voice = VoiceClient.state
+    local signal = radio_signals[slot]
+    if voice and voice.teamspeak_connected and signal and signal.channel == voice[slot] then
+        return { channel = signal.channel, mode = signal.mode, coverage = signal.coverage, signal = signal.signal, receiving = signal.receiving }
+    end
+end
+
+exports("getRadioSignal", VoiceClient.ReadRadioSignal)
 
 exports("getTeamSpeakState", function()
     local state = VoiceClient.state
@@ -25,7 +66,10 @@ exports("getTeamSpeakState", function()
 end)
 
 local function send_bridge_state()
-    SendNUIMessage({ action = "sky_voice:teamspeak:discover", active = bridge_enabled })
+    SendNUIMessage({
+        action = "sky_voice:teamspeak:discover", active = bridge_enabled,
+        monitorConnection = VoiceClient.show_connection_notice == true
+    })
 end
 
 RegisterNUICallback("teamspeakProbe", function(data, cb)
@@ -65,23 +109,29 @@ AddEventHandler("sky_voice:stateChanged", function()
         bridge_enabled = enabled
         send_bridge_state()
     end
-    if not enabled then return end
-    if state.teamspeak_legacy and restore_mumble == nil then
+    if enabled and state.teamspeak_legacy and restore_mumble == nil then
         local active = MumbleIsActive()
         restore_mumble = active and active ~= 0 or false
         if restore_mumble then MumbleSetActive(false) end
     end
 
-    local connected = state.teamspeak_connected == true
+    local connected = enabled and state.teamspeak_connected == true
     if connected and not was_connected then
         VoiceClient.SendTeamSpeakPlayback()
     elseif not connected then
         VoiceClient.teamspeak_status = nil
+        radio_signals = {}
     end
     if connected ~= was_connected then
         was_connected = connected
+        if connected then
+            watch_rooms()
+        else
+            last_inside, last_room = nil, nil
+        end
         TriggerEvent("sky_voice:teamspeak:connectionChanged", connected)
     end
+    VoiceClient.RefreshTeamSpeakVoice()
 end)
 
 AddEventHandler("onClientResourceStop", function(name)

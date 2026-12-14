@@ -77,16 +77,20 @@ local function edit_mode(label, distance)
     return true
 end
 
-local function room_request(kind, channel)
+local function room_request(kind, channel, lb_request)
     local id = tonumber(channel)
-    if not id or not (id >= 0 and id <= 2147483647) then return false, "invalid_setting" end
+    if not id or id < 0 or not (id < math.huge) or (kind == "call" and id > 2147483647) then
+        return false, "invalid_setting"
+    end
     local state = VoiceClient.state
     if state and state.error then return false, state.error end
     if kind == "call" and id > 0 and not Config.allow_client_calls and (not state or state.call ~= id) then
-        return false, "call_authorization_required"
+        lb_request = lb_request or (Config.PhoneIntegrations and Config.PhoneIntegrations.LBPhone
+            and GetInvokingResource() == "lb-phone")
+        if not lb_request then return false, "call_authorization_required" end
     end
     if not state then
-        queued_rooms[kind] = id
+        queued_rooms[kind] = { id = id, lb = lb_request }
         return
     end
     TriggerServerEvent(kind == "radio" and "pma-voice:setPlayerRadio" or "pma-voice:setPlayerCall", id)
@@ -156,10 +160,12 @@ local handlers = {
         LegacyVoice.muted[src] = not LegacyVoice.muted[src] or nil
         LegacyVoice.UpdateAudio()
     end),
-    isPlayerMuted = function(src) return LegacyVoice.muted[math.tointeger(src)] end,
+    isPlayerMuted = function(src) return LegacyVoice and LegacyVoice.muted[math.tointeger(src)] end,
     getMutedPlayers = function()
         local muted = {}
-        for src in pairs(LegacyVoice.muted) do muted[src] = true end
+        if LegacyVoice then
+            for src in pairs(LegacyVoice.muted) do muted[src] = true end
+        end
         return muted
     end,
     registerCustomSubmix = legacy_only(function(callback)
@@ -261,6 +267,7 @@ end
 RegisterVoiceExports(handlers)
 
 AddEventHandler("pma-voice:settingsCallback", function(callback)
+    if type(callback) ~= "function" and not (type(callback) == "table" and callback.__cfx_functionReference) then return end
     local modes = {}
     for index, mode in ipairs(VoiceClient.local_modes or VoiceRanges.modes) do
         modes[index] = { mode.distance, VoiceClient.ModeLabel(mode) }
@@ -295,9 +302,9 @@ AddEventHandler("sky_voice:stateChanged", function(state)
         for kind, volume in pairs(VoiceClient.volumes) do LocalPlayer.state:set(kind, volume, true) end
         TriggerEvent("pma-voice:registerCustomSubmixes")
     end
-    for kind, channel in pairs(queued_rooms) do
+    for kind, request in pairs(queued_rooms) do
         queued_rooms[kind] = nil
-        room_request(kind, channel)
+        room_request(kind, request.id, request.lb)
     end
 end)
 

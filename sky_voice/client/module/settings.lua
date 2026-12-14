@@ -4,10 +4,10 @@ local shown_state
 local shown_mode_index
 local next_admin_read = 0
 local select_admin
-local empty_receive = {}
 local native_output = false
 local valid_outputs = { left = true, center = true, right = true }
 local teamspeak_preferences_queued = false
+local spatial_voice = GetResourceKvpInt("spatial_voice_disabled") == 0
 
 local function stored_output(kind)
     local side = GetResourceKvpString(kind .. "_output")
@@ -16,7 +16,8 @@ end
 
 local outputs = {
     radio = stored_output("radio"),
-    secondary_radio = stored_output("secondary_radio")
+    secondary_radio = stored_output("secondary_radio"),
+    call = stored_output("call")
 }
 VoiceClient.volumes = {
     radio = tonumber(GetResourceKvpString("radio_volume")) or 60,
@@ -29,7 +30,6 @@ local volumes = VoiceClient.volumes
 
 for kind, percent in pairs(volumes) do
     volumes[kind] = math.max(0, math.min(100, percent))
-    if kind == "radio" or kind == "call" then LegacyVoice.SetVolume(kind, volumes[kind]) end
 end
 
 local function teamspeak_playback()
@@ -50,20 +50,20 @@ function VoiceClient.SendTeamSpeakPlayback()
         if not teamspeak_playback() then return end
         TriggerServerEvent("sky_voice:teamspeak:playback", {
             radio = volumes.radio, secondary_radio = volumes.secondary_radio, call = volumes.call,
-            radio_output = outputs.radio, secondary_radio_output = outputs.secondary_radio
+            radio_output = outputs.radio, secondary_radio_output = outputs.secondary_radio,
+            call_output = outputs.call, spatial_voice = spatial_voice
         })
     end)
 end
 
 local function refresh_radio_output()
-    local teamspeak = teamspeak_playback()
-    local native = editable_playback() and not teamspeak and GetConvar("voice_useNativeAudio", "false")
-    local supported = teamspeak or native == "true" or native == "1"
+    local supported = teamspeak_playback()
+        or (LegacyVoice and editable_playback() and VoiceCapabilities.LegacyNativeAudio()) or false
     if native_output == supported then return false end
     native_output = supported
-    if teamspeak then return true end
+    if not LegacyVoice then return true end
     for kind, side in pairs(outputs) do
-        if not LegacyVoice.SetRadioOutput(kind, supported and side or "center") then
+        if kind ~= "call" and not LegacyVoice.SetRadioOutput(kind, supported and side or "center") then
             outputs[kind] = "center"
         end
     end
@@ -75,6 +75,7 @@ local function send_settings(open_admin)
     shown_mode_index = VoiceClient.local_mode_index
     local admin = VoiceClient.admin
     local detail = shown_state and shown_state.error_detail
+    local teamspeak = teamspeak_playback()
     SendNUIMessage({
         action = "sky_voice:settings",
         open = VoiceClient.settings_open == true,
@@ -84,10 +85,14 @@ local function send_settings(open_admin)
             mode = shown_state.mode,
             error = shown_state.error,
             error_text = detail and (VoiceText.errors[detail] or VoiceLocales.en.errors[detail]),
-            radio_receive = shown_state.radio_receive,
             teamspeak_connected = shown_state.teamspeak_connected
         },
-        admin = admin and { modes = admin.modes, default_mode = admin.default_mode, revision = admin.revision },
+        admin = admin and {
+            modes = admin.modes, default_mode = admin.default_mode, revision = admin.revision,
+            can_edit_ranges = Config.allow_ingame_range_edit ~= false,
+            map = not Config.Admin or Config.Admin.Map ~= false
+        },
+        management_labels = VoiceText.voice_management or VoiceLocales.en.voice_management,
         profile_revision = VoiceClient.profile_revision,
         mode_version = VoiceClient.mode_version,
         labels = VoiceText,
@@ -96,25 +101,29 @@ local function send_settings(open_admin)
         max_proximity_distance = Config.max_proximity_distance,
         max_modes = Config.max_modes,
         hud = VoiceClient.hud,
+        mic_click_mode = VoiceClient.mic_click_mode,
         playback = editable_playback() and {
             radio = volumes.radio,
-            secondary_radio = teamspeak_playback() and volumes.secondary_radio or nil,
+            secondary_radio = teamspeak and volumes.secondary_radio or nil,
             call = volumes.call,
             radio_output = native_output and outputs.radio or nil,
-            secondary_radio_output = native_output and outputs.secondary_radio or nil
+            secondary_radio_output = native_output and outputs.secondary_radio or nil,
+            call_output = teamspeak and outputs.call or nil,
+            spatial_voice = teamspeak and (spatial_voice and "on" or "off") or nil
         },
-        teamspeak = teamspeak_playback() and {
+        teamspeak = teamspeak and {
             disconnected = VoiceText.teamSpeakDisconnected or VoiceLocales.en.teamSpeakDisconnected,
             status = VoiceText.teamspeak_status or VoiceLocales.en.teamspeak_status,
             secondary_volume = VoiceText.teamSpeakSecondaryVolume or VoiceLocales.en.teamSpeakSecondaryVolume
         } or nil,
-        game_voice = not teamspeak_playback() and game_voice or nil
+        game_voice = not teamspeak and game_voice or nil
     })
 end
 
-local function close_settings()
+function VoiceClient.CloseSettings()
     if not VoiceClient.settings_open then return end
     VoiceClient.settings_open = false
+    VoiceClient.CancelManagementRequest()
     VoiceClient.admin_read = nil
     select_admin = false
     SetNuiFocus(false, false)
@@ -122,18 +131,18 @@ local function close_settings()
 end
 
 local function open_settings(open_admin)
+    if VoiceClient.CloseTest then VoiceClient.CloseTest() end
     if not VoiceClient.settings_open then
         VoiceClient.ReleaseRadio()
         VoiceClient.Sync()
         VoiceClient.settings_open = true
         refresh_radio_output()
-        game_voice = VoiceClient.ReadGameVoiceSettings()
+        game_voice = Config.Provider ~= "teamspeak" and VoiceClient.ReadGameVoiceSettings() or nil
         VoiceClient.admin = nil
         SetNuiFocus(true, true)
         send_settings()
     end
 
-    if Config.allow_ingame_range_edit == false then return end
     next_admin_read = next_admin_read + 1
     VoiceClient.admin_read = next_admin_read
     select_admin = open_admin
@@ -142,17 +151,15 @@ end
 
 RegisterCommand(Config.Commands.Settings, function()
     if VoiceClient.settings_open then
-        close_settings()
+        VoiceClient.CloseSettings()
     else
         open_settings(false)
     end
 end, false)
 
-if Config.allow_ingame_range_edit ~= false then
-    RegisterCommand(Config.Commands.Admin, function()
-        open_settings(true)
-    end, false)
-end
+RegisterCommand(Config.Commands.Admin, function()
+    open_settings(true)
+end, false)
 
 RegisterNUICallback("ready", function(_, cb)
     send_settings()
@@ -161,7 +168,7 @@ RegisterNUICallback("ready", function(_, cb)
 end)
 
 RegisterNUICallback("close", function(_, cb)
-    close_settings()
+    VoiceClient.CloseSettings()
     cb({ ok = true })
 end)
 
@@ -179,7 +186,10 @@ RegisterNUICallback("change", function(data, cb)
         else
             cb({ ok = false, error = "invalid_setting" })
         end
-    elseif data.kind == "admin" or data.kind == "radio_receive" then
+    elseif data.kind == "mic_click_mode" then
+        local ok = VoiceClient.SetMicClickMode(data.value)
+        cb({ ok = ok, error = not ok and "invalid_setting" or nil })
+    elseif data.kind == "admin" then
         VoiceClient.Request(data.kind, data.value, cb)
     else
         cb({ ok = false, error = "invalid_setting" })
@@ -201,22 +211,38 @@ RegisterNUICallback("volume", function(data, cb)
     cb({ ok = ok, error = failure })
 end)
 
-RegisterNUICallback("radioOutput", function(data, cb)
-    if not can_edit_playback(data) or not valid_outputs[data.value] or not outputs[data.kind] then
+function VoiceClient.GetPlaybackOutput(kind)
+    return outputs[kind]
+end
+
+function VoiceClient.SetPlaybackOutput(kind, side)
+    if not valid_outputs[side] or not outputs[kind] then return false, "invalid_setting" end
+    local teamspeak = teamspeak_playback()
+    if not native_output or (kind == "call" and not teamspeak) then return false, "unsupported_backend" end
+    if not teamspeak and not LegacyVoice.SetRadioOutput(kind, side) then return false, "radio_output_unavailable" end
+    outputs[kind] = side
+    SetResourceKvp(kind .. "_output", side)
+    VoiceClient.SendTeamSpeakPlayback()
+    return true
+end
+
+RegisterNUICallback("playbackOutput", function(data, cb)
+    if not can_edit_playback(data) then
         cb({ ok = false, error = "invalid_setting" })
         return
     end
-    if not native_output then
-        cb({ ok = false, error = "unsupported_backend" })
-        return
-    end
-    if not teamspeak_playback() and not LegacyVoice.SetRadioOutput(data.kind, data.value) then
-        cb({ ok = false, error = "radio_output_unavailable" })
+    local ok, failure = VoiceClient.SetPlaybackOutput(data.kind, data.value)
+    cb({ ok = ok, error = failure })
+end)
+
+RegisterNUICallback("spatialVoice", function(data, cb)
+    if not can_edit_playback(data) or not teamspeak_playback() or (data.value ~= "on" and data.value ~= "off") then
+        cb({ ok = false, error = "invalid_setting" })
         return
     end
 
-    outputs[data.kind] = data.value
-    SetResourceKvp(data.kind .. "_output", data.value)
+    spatial_voice = data.value == "on"
+    SetResourceKvpInt("spatial_voice_disabled", spatial_voice and 0 or 1)
     VoiceClient.SendTeamSpeakPlayback()
     cb({ ok = true })
 end)
@@ -227,7 +253,7 @@ function VoiceClient.SetVolume(kind, value)
     local playback_volume = kind == "radio" or kind == "call" or kind == "secondary_radio"
     if playback_volume then
         if VoiceClient.state and VoiceClient.state.backend == "enhanced" then return false, "unsupported_backend" end
-        if not teamspeak_playback() and kind ~= "secondary_radio" then LegacyVoice.SetVolume(kind, percent) end
+        if LegacyVoice and kind ~= "secondary_radio" then LegacyVoice.SetVolume(kind, percent) end
     end
     volumes[kind] = percent
     SetResourceKvp(("%s_volume"):format(kind), tostring(percent))
@@ -239,18 +265,45 @@ function VoiceClient.SetVolume(kind, value)
     return true
 end
 
+local volume_flags = { radio = "radioVolume", secondary_radio = "secondaryRadioVolume", call = "callVolume" }
+local output_flags = { radio = "radioStereo", secondary_radio = "radioStereo", call = "callStereo" }
+
+exports("getPlaybackSettings", function()
+    return {
+        radio = { volume = volumes.radio, output = outputs.radio },
+        secondary_radio = { volume = volumes.secondary_radio, output = outputs.secondary_radio },
+        call = { volume = volumes.call, output = outputs.call }
+    }
+end)
+
+exports("setPlaybackVolume", function(kind, percent)
+    local flag = volume_flags[kind]
+    if not flag then return false, "invalid_setting" end
+    local caps = VoiceClient.GetCapabilities()
+    if not caps.ready then return false, caps.error end
+    if not caps[flag] then return false, "unsupported_backend" end
+    return VoiceClient.SetVolume(kind, percent)
+end)
+
+exports("setPlaybackOutput", function(kind, side)
+    local flag = output_flags[kind]
+    if not flag then return false, "invalid_setting" end
+    local caps = VoiceClient.GetCapabilities()
+    if not caps.ready then return false, caps.error end
+    if not caps[flag] then return false, "unsupported_backend" end
+    refresh_radio_output()
+    return VoiceClient.SetPlaybackOutput(kind, side)
+end)
+
 AddEventHandler("sky_voice:stateChanged", function()
     local output_changed = refresh_radio_output()
     if not VoiceClient.settings_open then return end
 
     local state = VoiceClient.state
-    local receive = state and state.radio_receive or empty_receive
-    local previous = shown_state and shown_state.radio_receive or empty_receive
     if output_changed or not shown_state or not state or state.backend ~= shown_state.backend or state.error ~= shown_state.error
         or state.error_detail ~= shown_state.error_detail
         or state.mode ~= shown_state.mode or VoiceClient.local_mode_index ~= shown_mode_index
-        or state.teamspeak_connected ~= shown_state.teamspeak_connected
-        or receive.radio ~= previous.radio or receive.secondary_radio ~= previous.secondary_radio then
+        or state.teamspeak_connected ~= shown_state.teamspeak_connected then
         send_settings()
     end
 end)
@@ -271,5 +324,5 @@ AddEventHandler("sky_voice:localModesChanged", function()
 end)
 
 AddEventHandler("onClientResourceStop", function(name)
-    if name == resource then close_settings() end
+    if name == resource then VoiceClient.CloseSettings() end
 end)
