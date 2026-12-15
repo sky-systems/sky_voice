@@ -11,6 +11,7 @@ local preferred_radio_receive = {
 local next_request = GetGameTimer()
 local pending
 local syncing = false
+local ready_requested = false
 local sync_delays = { 0, 1000, 2000, 4000, 8000 }
 local proximity_state
 
@@ -111,7 +112,9 @@ end
 
 local function needs_sync()
     local state = VoiceClient.state
-    return not state or state.error == "not_ready"
+    if not state or state.error == "not_ready" or state.error == "capacity" then return true end
+    -- A phone or radio can publish state before the saved preferences and profile arrive.
+    return not state.error and (not ready_requested or VoiceClient.profile_revision == nil)
 end
 
 function VoiceClient.Sync()
@@ -122,6 +125,7 @@ function VoiceClient.Sync()
         for _, delay in ipairs(sync_delays) do
             if delay > 0 then Wait(delay) end
             if not needs_sync() then break end
+            ready_requested = true
             TriggerServerEvent("sky_voice:ready", preferred_mode, preferred_radio_receive)
         end
         syncing = false

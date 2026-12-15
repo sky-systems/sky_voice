@@ -41,15 +41,15 @@ local function join_secondary(player, channel)
 
     local room = VoiceChannels.GetOrCreate("radio", radios, channel)
     if not room then return "capacity" end
+    if VoiceServer.enhanced and not EnhancedVoice.JoinRoom(player, room, "secondary_radio", true) then
+        VoiceChannels.DeleteIfEmpty(room)
+        return "not_ready"
+    end
     VoiceServer.LeaveSecondaryRadio(player)
     room.listeners = room.listeners or {}
     room.listeners[player.source] = true
     player.secondary_radio = room
-    if VoiceServer.enhanced then
-        EnhancedVoice.JoinRoom(player, room, "secondary_radio", true)
-    else
-        notify_listener(room, player.source, false)
-    end
+    notify_listener(room, player.source, false)
 end
 
 local function can_join(player_src, channel, check)

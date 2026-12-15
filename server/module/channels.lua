@@ -121,14 +121,17 @@ end
 local function join_replacement(room, replacement)
     for src, active in pairs(room.members) do
         local player = VoiceServer.players[src]
-        if player then EnhancedVoice.JoinRoom(player, replacement, room.kind, player.muted or not active) end
+        if player and not EnhancedVoice.JoinRoom(player, replacement, room.kind, player.muted or not active) then
+            return false
+        end
     end
     for src in pairs(room.listeners or empty_members) do
         local player = VoiceServer.players[src]
-        if player and room.members[src] == nil then
-            EnhancedVoice.JoinRoom(player, replacement, "secondary_radio", true)
+        if player and room.members[src] == nil and not EnhancedVoice.JoinRoom(player, replacement, "secondary_radio", true) then
+            return false
         end
     end
+    return true
 end
 
 function VoiceChannels.SetRoomMode(room, mode, distance)
@@ -142,10 +145,10 @@ function VoiceChannels.SetRoomMode(room, mode, distance)
     local channel = EnhancedVoice.Create(profile.mode, profile.distance)
     if channel == nil then return false, "capacity" end
 
-    local ok, failure = pcall(join_replacement, room, { channel = channel })
-    if not ok then
+    local ok, joined = pcall(join_replacement, room, { channel = channel })
+    if not ok or not joined then
         EnhancedVoice.Delete(channel)
-        print(("[sky_voice] Could not change %s channel mode: %s"):format(room.kind, failure))
+        if not ok then print(("[sky_voice] Could not change %s channel mode: %s"):format(room.kind, joined)) end
         return false, "not_ready"
     end
 
@@ -179,6 +182,10 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
     if id ~= 0 then
         room = VoiceChannels.GetOrCreate(kind, rooms, id)
         if not room then return false, "capacity" end
+        if enhanced and not EnhancedVoice.JoinRoom(player, room, kind, kind == "radio" or player.muted) then
+            VoiceChannels.DeleteIfEmpty(room)
+            return false, "not_ready"
+        end
     end
 
     local player_src = player.source
@@ -198,7 +205,6 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
         local active = kind == "call"
         room.members[player_src] = active
         room.names[player_src] = radio_name
-        if enhanced then EnhancedVoice.JoinRoom(player, room, kind, not active or player.muted) end
         VoiceChannels.Notify(room, player_src, active, true)
     end
     return true

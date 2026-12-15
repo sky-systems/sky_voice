@@ -23,7 +23,8 @@ elseif enhanced then
         startup_error = "voice_disabled"
     elseif mumble_enabled == "true" or mumble_enabled == "1" then
         startup_error = "mumble_enabled"
-    elseif not CreateVoiceChannel or not SetPlayerVoiceProximityRange then
+    elseif not CreateVoiceChannel or not DeleteVoiceChannel or not AddPlayerToVoiceChannel
+        or not RemovePlayerFromVoiceChannel or not SetPlayerMutedInVoiceChannel or not SetPlayerVoiceProximityRange then
         startup_error = "artifact_unsupported"
     end
 end
@@ -54,9 +55,8 @@ end
 
 function VoiceServer.ApplyProximity(player, mode, bucket)
     if not enhanced then return true end
-    local src = player.source
     return EnhancedVoice.SetProximity(
-        src, bucket or GetPlayerRoutingBucket(src), VoiceServer.ProximityDistance(player, mode), player.muted
+        player, bucket or GetPlayerRoutingBucket(player.source), VoiceServer.ProximityDistance(player, mode)
     )
 end
 
