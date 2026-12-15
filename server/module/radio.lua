@@ -106,17 +106,35 @@ function VoiceServer.RevalidateRadios()
     end
 end
 
-local function set_talking(active)
-    local player = VoiceServer.players[tonumber(source)]
-    if not player or not player.radio or type(active) ~= "boolean" or active == player.transmitting then return end
+local function set_talking(player, active, origin)
+    if not player or not player.radio or type(active) ~= "boolean" then return end
+    if not active then player.pending_ptt = nil end
+    if active == player.transmitting then return end
 
     if active then
         if player.muted then return end
         local now = GetGameTimer()
-        if player.last_ptt and now - player.last_ptt < 120 then return end
+        local elapsed = player.last_ptt and now - player.last_ptt
+        if elapsed and elapsed >= 0 and elapsed < 120 then
+            -- Keep one timer per player. Releasing the key cancels the queued press.
+            player.pending_ptt = origin
+            if not player.ptt_timer then
+                player.ptt_timer = true
+                SetTimeout(120 - elapsed, function()
+                    player.ptt_timer = nil
+                    local pending = player.pending_ptt
+                    if pending and VoiceServer.players[player.source] == player then
+                        set_talking(player, true, pending)
+                    end
+                end)
+            end
+            return
+        end
+        player.pending_ptt = nil
         player.last_ptt = now
     end
 
+    player.pma_transmitting = active and origin == "pma" or nil
     player.transmitting = active
     local room = player.radio
     room.members[player.source] = active
@@ -126,8 +144,12 @@ local function set_talking(active)
     VoiceServer.Publish(player)
     VoiceChannels.Notify(room, player.source, active)
 end
-RegisterNetEvent("sky_voice:ptt", set_talking)
-RegisterNetEvent("pma-voice:setTalkingOnRadio", set_talking)
+RegisterNetEvent("sky_voice:ptt", function(active)
+    set_talking(VoiceServer.players[tonumber(source)], active, "key")
+end)
+RegisterNetEvent("pma-voice:setTalkingOnRadio", function(active)
+    set_talking(VoiceServer.players[tonumber(source)], active, "pma")
+end)
 
 local function set_player_radio(value, channel, secondary)
     local player_src = VoiceServer.ConnectedPlayer(value)

@@ -37,7 +37,7 @@ local function channel_defaults()
     return enhanced_channels
 end
 
-function VoiceChannels.Notify(room, player_src, active, added)
+function VoiceChannels.Notify(room, player_src, active, added, stopped)
     local radio = room.kind == "radio"
     local talking_changed = radio and active ~= nil and not added
     local first = next(room.members)
@@ -63,8 +63,12 @@ function VoiceChannels.Notify(room, player_src, active, added)
     end
     local member_size = member_payload and #member_payload
     local payload_size = payload and #payload
+    local stop_payload = stopped and has_peers and msgpack.pack_args(player_src, false)
 
     for target in pairs(room.members) do
+        if stop_payload then
+            TriggerClientEventInternal("pma-voice:setTalkingOnRadio", target, stop_payload, #stop_payload)
+        end
         if not VoiceServer.enhanced and member_payload and target ~= player_src then
             TriggerClientEventInternal("sky_voice:member", target, member_payload, member_size)
         end
@@ -193,14 +197,18 @@ function VoiceChannels.Move(player, kind, rooms, id, radio_name)
         if enhanced then RemovePlayerFromVoiceChannel(old_room.channel, player_src) end
         old_room.members[player_src] = nil
         old_room.names[player_src] = nil
-        VoiceChannels.Notify(old_room, player_src, nil)
+        VoiceChannels.Notify(old_room, player_src, nil, false, kind == "radio" and player.transmitting)
         TriggerClientEvent(leave_events[kind], player_src, player_src)
         VoiceChannels.DeleteIfEmpty(old_room)
     end
 
     player[kind] = room
     player["last_" .. kind] = old_room and old_room.id or 0
-    if kind == "radio" then player.transmitting = false end
+    if kind == "radio" then
+        player.pending_ptt = nil
+        player.pma_transmitting = nil
+        player.transmitting = false
+    end
     if room then
         local active = kind == "call"
         room.members[player_src] = active

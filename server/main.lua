@@ -94,6 +94,7 @@ end
 function VoiceServer.Publish(player, request_id, failure)
     local state = snapshot(player)
     VoiceServer.PublishPma(player, state)
+    state.pma_transmitting = player.pma_transmitting
     TriggerClientEvent("sky_voice:state", player.source, state, request_id, failure)
 end
 

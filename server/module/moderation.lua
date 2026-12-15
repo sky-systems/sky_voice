@@ -18,8 +18,10 @@ local function mute_player(src, muted, duration, moderator, reason)
     local mute = muted and { duration = duration, reason = mute_reason(reason) } or nil
     player.muted = muted
     player.mute_info = mute
+    if muted then player.pending_ptt = nil end
     if muted and player.transmitting then
         player.transmitting = false
+        player.pma_transmitting = nil
         player.radio.members[src] = false
         VoiceChannels.Notify(player.radio, src, false)
     end
