@@ -61,6 +61,8 @@ Once connected, enable voice chat and select your microphone in FiveM's settings
 
 When updating a running server, run `refresh` before restarting `sky_voice` so clients receive any new files listed in the resource manifest.
 
+Starting with 1.0.1, the server checks [GitHub Releases](https://github.com/sky-systems/sky_voice/releases/latest) once at resource startup. If a newer stable version is available, the server console shows both versions and the download link. Updates are installed manually.
+
 ## In-game settings
 
 | Action | `Config.Commands` key | Default command | Default control |
