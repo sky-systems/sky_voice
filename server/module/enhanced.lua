@@ -78,7 +78,8 @@ end
 function EnhancedVoice.SetProximity(player, bucket, distance)
     local ok, failure = apply_proximity(player, bucket, distance)
     local src = player.source
-    if proximity_by_player[src] then
+    player.proximity_ready = proximity_by_player[src] ~= nil
+    if player.proximity_ready then
         player.proximity_retry = nil
     elseif not player.proximity_retry and VoiceServer.players[src] == player then
         -- Initial joins retry through the client. A later bucket change has no such handshake.
@@ -86,6 +87,7 @@ function EnhancedVoice.SetProximity(player, bucket, distance)
         local function rejoin()
             if VoiceServer.players[src] ~= player or player.proximity_retry ~= rejoin then return end
             if GetPlayerRoutingBucket(src) == player.bucket and VoiceServer.ApplyProximity(player, nil, player.bucket) then
+                VoiceServer.Publish(player)
                 return
             end
             delay = math.min(delay * 2, 8000)

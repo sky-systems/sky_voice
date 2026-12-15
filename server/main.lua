@@ -85,6 +85,7 @@ local function snapshot(player)
         megaphone_station = megaphone and megaphone.station,
         interactive_station = megaphone and megaphone.owner == resource and megaphone.station or nil,
         bucket = player and player.bucket,
+        proximity_ready = player and player.proximity_ready,
         proximity_overridden = player and player.proximity_override ~= nil or false,
         distance = player and VoiceServer.ProximityDistance(player) or VoiceRanges.modes[mode].distance,
         error = startup_error
@@ -212,6 +213,7 @@ if not startup_error then
         if not player then return end
 
         local changed = player.bucket ~= bucket
+        local was_ready = player.proximity_ready
         player.bucket = bucket
         if VoiceServer.ReleaseMegaphoneOnBucketChange(player, bucket) then return end
 
@@ -221,7 +223,7 @@ if not startup_error then
                 print(("[sky_voice] Could not update proximity for player %d in bucket %d (%s)."):format(src, bucket, failure))
             end
         end
-        if changed then VoiceServer.Publish(player) end
+        if changed or player.proximity_ready ~= was_ready then VoiceServer.Publish(player) end
     end)
 end
 

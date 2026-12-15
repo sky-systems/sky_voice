@@ -326,6 +326,7 @@ end)
 | `mode` and `mode_name` | One-based server preset index and stable preset name. |
 | `distance` | Speaking distance in metres from the server preset or override. |
 | `proximity_overridden` | Boolean indicating a server-side distance override. |
+| `proximity_ready` | On Enhanced, whether the player has joined the proximity channel for their current routing bucket. A failed transfer retries automatically. |
 | `radio`, `secondary_radio` and `call` | Primary radio, secondary radio and call channel IDs. `0` means the player has no channel of that type. |
 | `radio_receive` | On supported Enhanced builds, a table with boolean `radio` and `secondary_radio` receive preferences. |
 | `call_muted` | Whether the player's microphone is muted for their active call. |
