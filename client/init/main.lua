@@ -46,7 +46,7 @@ function VoiceClient.RefreshProximity()
         local previous = proximity_state
         proximity_state = { index = index, distance = distance, mode = label }
         LocalPlayer.state:set("proximity", proximity_state, true)
-        if previous and index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
+        if not previous or index ~= previous.index then TriggerEvent("pma-voice:setTalkingMode", index) end
     end
     local hud_label = mode.label or localized_mode_names[mode.name] or mode.name
     if state.megaphone and not state.proximity_overridden then
@@ -110,9 +110,13 @@ local function resolve(request_id, failure)
     if respond then respond({ ok = failure == nil, error = failure }) end
 end
 
+function VoiceClient.IsConnecting(state)
+    return not state or state.error == "not_ready" or state.error == "capacity"
+end
+
 local function needs_sync()
     local state = VoiceClient.state
-    if not state or state.error == "not_ready" or state.error == "capacity" then return true end
+    if VoiceClient.IsConnecting(state) then return true end
     -- A phone or radio can publish state before the saved preferences and profile arrive.
     return not state.error and (not ready_requested or VoiceClient.profile_revision == nil)
 end
