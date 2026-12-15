@@ -102,18 +102,23 @@ RegisterNetEvent("sky_voice:stationResult", function(request_id, ok, failure, en
 end)
 
 local function nearest_station()
-    if not VoiceClient.state or VoiceClient.state.error or VoiceClient.settings_open then return end
+    local state = VoiceClient.state
+    if not state or state.error or VoiceClient.settings_open or (state.megaphone and not state.interactive_station) then
+        return nil, 250
+    end
     local position = GetEntityCoords(PlayerPedId())
     local nearest, best_distance
+    local delay = 750
     for _, station in pairs(stations) do
-        if available(station) then
+        if station.bucket == nil or station.bucket == state.bucket then
             local distance = #(position - station.position)
+            if distance <= station.radius + 40 then delay = 250 end
             if distance <= station.radius and (not best_distance or distance < best_distance) then
                 nearest, best_distance = station, distance
             end
         end
     end
-    return nearest
+    return nearest, delay
 end
 
 local function start_keys()
@@ -125,8 +130,9 @@ local function start_keys()
         while not stopping and not using_target and next(stations) do
             local now = GetGameTimer()
             if now >= next_scan then
-                station = nearest_station()
-                next_scan = now + 250
+                local delay
+                station, delay = nearest_station()
+                next_scan = now + delay
             end
 
             if station and available(station) and not IsNuiFocused() and not IsPauseMenuActive() then
@@ -136,7 +142,7 @@ local function start_keys()
                 Wait(0)
             else
                 set_prompt(nil)
-                Wait(250)
+                Wait(next_scan - now)
             end
         end
         set_prompt(nil)

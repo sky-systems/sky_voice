@@ -5,7 +5,11 @@ local own_channel
 local own_player
 local previous_range
 local send_range = VoiceRanges.modes[VoiceRanges.default_mode].distance
-local receive_range = math.max(VoiceRanges.max_mode_distance, VoiceRanges.max_megaphone_distance)
+-- A server override can be larger than every preset, even with megaphones disabled.
+local function maximum_receive_range(distance)
+    return math.max(Config.max_proximity_distance, VoiceRanges.max_mode_distance, VoiceRanges.max_megaphone_distance, distance)
+end
+local receive_range = maximum_receive_range(send_range)
 local enabled = false
 local transmitting = false
 local call_muted = false
@@ -21,18 +25,32 @@ local radio_outputs = {}
 local stereo_submixes = {}
 local volume = { radio = 0.6, call = 0.8 }
 local proximity_scan = 0
+local spare_nearby, spare_listeners = {}, {}
+
+local function clear(entries)
+    for key in pairs(entries) do entries[key] = nil end
+end
 
 local function update_nearby()
     proximity_scan = proximity_scan + 1
     local scan = proximity_scan
-    local next_nearby = { [own_channel] = true }
-    local next_listeners = {}
     local filter = LegacyVoice.filter
     local listen_all = LegacyVoice.listen_all
     local ped = not LegacyVoice.channel and not LocalPlayer.state.disableProximity and PlayerPedId()
-    if ped and DoesEntityExist(ped) then
+    local players = ped and DoesEntityExist(ped) and GetActivePlayers()
+    local has_peers = players and (#players > 1 or (players[1] and GetPlayerPed(players[1]) ~= ped))
+    if not has_peers and next(nearby) == own_channel and not next(nearby, own_channel) and not next(listeners) then
+        return
+    end
+
+    -- External filters may yield and overlap another scan.
+    local next_nearby, next_listeners = spare_nearby, spare_listeners
+    if filter then next_nearby, next_listeners = {}, {} end
+    next_nearby[own_channel] = true
+    if has_peers then
         local position = not filter and GetEntityCoords(ped)
-        for _, player in ipairs(GetActivePlayers()) do
+        local max_squared = send_range * send_range
+        for _, player in ipairs(players) do
             local other_ped = GetPlayerPed(player)
             if other_ped ~= ped and DoesEntityExist(other_ped) then
                 local allowed
@@ -40,7 +58,9 @@ local function update_nearby()
                     local ok, result = pcall(filter, player)
                     allowed = ok and result
                 else
-                    allowed = #(position - GetEntityCoords(other_ped)) <= send_range
+                    local other = GetEntityCoords(other_ped)
+                    local x, y, z = position.x - other.x, position.y - other.y, position.z - other.z
+                    allowed = x * x + y * y + z * z <= max_squared
                 end
                 if allowed or listen_all then
                     local player_src = GetPlayerServerId(player)
@@ -61,21 +81,27 @@ local function update_nearby()
     for channel in pairs(nearby) do
         if not next_nearby[channel] then MumbleRemoveVoiceTargetChannel(target, channel) end
     end
-    nearby = next_nearby
     for channel in pairs(next_listeners) do
         if not listeners[channel] then MumbleAddVoiceChannelListen(channel) end
     end
     for channel in pairs(listeners) do
         if not next_listeners[channel] then MumbleRemoveVoiceChannelListen(channel) end
     end
-    listeners = next_listeners
+    if not filter then
+        spare_nearby, spare_listeners = nearby, listeners
+        clear(spare_nearby)
+        clear(spare_listeners)
+    end
+    nearby, listeners = next_nearby, next_listeners
 end
+
+local next_direct, next_overrides, next_effects = {}, {}, {}
 
 local function update_remote()
     if not LegacyVoice.ready then return end
-    local next_direct = {}
-    local next_overrides = {}
-    local next_effects = {}
+    clear(next_direct)
+    clear(next_overrides)
+    clear(next_effects)
 
     -- Calls take precedence when a player is also transmitting on the radio.
     for player_src, active in pairs(rosters.call) do
@@ -137,7 +163,7 @@ local function update_remote()
         for player_src in pairs(next_direct) do
             MumbleAddVoiceTargetPlayerByServerId(target, player_src)
         end
-        direct = next_direct
+        direct, next_direct = next_direct, direct
     end
 
     for player_src, gain in pairs(next_overrides) do
@@ -150,14 +176,14 @@ local function update_remote()
             MumbleSetVolumeOverrideByServerId(player_src, -1.0)
         end
     end
-    overrides = next_overrides
+    overrides, next_overrides = next_overrides, overrides
     for player_src, effect in pairs(next_effects) do
         if effects[player_src] ~= effect then MumbleSetSubmixForServerId(player_src, effect) end
     end
     for player_src in pairs(effects) do
         if next_effects[player_src] == nil then MumbleSetSubmixForServerId(player_src, -1) end
     end
-    effects = next_effects
+    effects, next_effects = next_effects, effects
 end
 
 local function tick()
@@ -206,7 +232,7 @@ AddEventHandler("mumbleConnected", function()
 end)
 
 function LegacyVoice.Apply(state, distance)
-    local max_distance = math.max(VoiceRanges.max_mode_distance, VoiceRanges.max_megaphone_distance, distance)
+    local max_distance = maximum_receive_range(distance)
     local range_changed = send_range ~= distance
     local receive_changed = receive_range ~= max_distance
     local routes_changed = transmitting ~= state.transmitting or call_muted ~= state.call_muted
