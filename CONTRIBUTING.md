@@ -14,6 +14,9 @@ Keep the resource standalone. Check existing export names, arguments, return val
 
 ## Release
 
-Set the version in `sky_voice/fxmanifest.lua`, then tag the release commit with that same version, such as `0.1.0`. Pushing the tag runs the release workflow and publishes the FiveM resource ZIP, its SHA-256 checksum and the Windows TeamSpeak installer under GitHub Releases.
+1. Update the version in `sky_voice/fxmanifest.lua` and prepend the matching entry to [RELEASE_NOTES.md](RELEASE_NOTES.md). Start with `# Sky Voice <version>` and separate entries with `---` on its own line.
+2. After CI passes, push the matching numeric tag on the release commit, for example `1.0.2`. No GitHub draft is needed.
+
+GitHub Actions uses the tag as the release title and the first entry as the description. It publishes `sky_voice-<version>.zip`, its SHA-256 checksum and the Windows TeamSpeak installer `sky_voice.ts3_plugin` automatically.
 
 The installable ZIP contains the resource, its ready-to-use UI and its license. The source archives contain the FiveM resource in `sky_voice/` and the [TeamSpeak plugin source and build instructions](teamspeak_plugin/README.md#build-the-windows-plugin) in `teamspeak_plugin/`.

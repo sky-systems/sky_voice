@@ -1,7 +1,8 @@
 local held = false
+local held_by_pma = false
 local active_channel
 local active_slot
-local worker = false
+local worker
 local radio_active = false
 local active_animation
 VoiceClient.radio_enabled = true
@@ -32,14 +33,16 @@ local function set_teamspeak_radio_held(active)
     end
 end
 
-function VoiceClient.ReleaseRadio()
+function VoiceClient.ReleaseRadio(server_stopped)
     if not held then return end
     local slot = active_slot
-    held = false
+    held, held_by_pma = false, false
     active_channel = nil
     active_slot = nil
+    worker = nil
+    stop_animation()
     set_teamspeak_radio_held(false)
-    TriggerServerEvent("sky_voice:ptt", false, slot)
+    if not server_stopped then TriggerServerEvent("sky_voice:ptt", false, slot) end
     report_activity(false)
 end
 
@@ -48,23 +51,23 @@ local function disabled()
     return not VoiceClient.radio_enabled or state.isDead or (state.disableRadio or 0) ~= 0 or IsPlayerDead(PlayerId())
 end
 
-local function start_radio(slot)
+local function start_radio(slot, from_pma)
     local state = VoiceClient.state
     if held or VoiceClient.settings_open or not state or state.error or state.muted or state[slot] == 0
         or disabled() then return end
     if (state.backend == "legacy" and not LegacyVoice.ready)
         or (state.backend == "teamspeak" and not state.teamspeak_connected) then return end
 
-    held = true
+    held, held_by_pma = true, from_pma
     active_slot = slot
     active_channel = state[slot]
     set_teamspeak_radio_held(true)
-    TriggerServerEvent("sky_voice:ptt", true, slot)
+    if not from_pma then TriggerServerEvent("sky_voice:ptt", true, slot) end
 end
 
 local function bind_radio(slot, command, key, label)
     local press = "+" .. command
-    RegisterCommand(press, function() start_radio(slot) end, false)
+    RegisterCommand(press, function() start_radio(slot, false) end, false)
     RegisterCommand("-" .. command, function()
         if active_slot == slot then VoiceClient.ReleaseRadio() end
     end, false)
@@ -95,14 +98,22 @@ end)
 AddEventHandler("sky_voice:stateChanged", function()
     local state = VoiceClient.state
     if held and (state.error or state.muted or state[active_slot] ~= active_channel
+        or (held_by_pma and not state.pma_transmitting)
         or (state.backend == "teamspeak" and not state.teamspeak_connected)) then
-        VoiceClient.ReleaseRadio()
+        VoiceClient.ReleaseRadio(true)
+    end
+    -- PMA integrations can start transmission without pressing the mapped key.
+    if state.pma_transmitting and not held then
+        start_radio("radio", true)
+        if not held then TriggerServerEvent("sky_voice:ptt", false, "radio") end
     end
     if worker or not held or not transmitting(state) then return end
 
-    worker = true
+    local current = {}
+    worker = current
     report_activity(true)
     CreateThread(function()
+        if worker ~= current then return end
         local animation = VoiceClient.radio_animation
         local animate = not VoiceClient.radio_anim_disabled and GetConvarInt("voice_enableRadioAnim", 1) == 1
         local next_check = 0
@@ -110,7 +121,7 @@ AddEventHandler("sky_voice:stateChanged", function()
             active_animation = { dict = animation.dict, clip = animation.clip }
             RequestAnimDict(animation.dict)
         end
-        while held and transmitting(VoiceClient.state) do
+        while worker == current and transmitting(VoiceClient.state) do
             local now = GetGameTimer()
             if VoiceClient.settings_open or IsPauseMenuActive()
                 or (VoiceClient.state.backend == "legacy" and not LegacyVoice.ready)
@@ -134,9 +145,11 @@ AddEventHandler("sky_voice:stateChanged", function()
                 Wait(0)
             end
         end
-        stop_animation()
-        report_activity(false)
-        worker = false
+        if worker == current then
+            worker = nil
+            stop_animation()
+            report_activity(false)
+        end
     end)
 end)
 

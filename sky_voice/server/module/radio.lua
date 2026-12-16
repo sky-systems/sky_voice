@@ -19,6 +19,7 @@ function VoiceServer.LeaveSecondaryRadio(player)
 
     local src = player.source
     player.secondary_radio = nil
+    if player.pending_ptt == "secondary_radio" then player.pending_ptt = nil end
     player.secondary_transmitting = nil
     if not player.radio then player.radio_speaker = nil end
     room.listeners[src] = nil
@@ -43,15 +44,15 @@ local function join_secondary(player, channel)
 
     local room = VoiceChannels.GetOrCreate("radio", radios, channel)
     if not room then return "capacity" end
+    if VoiceServer.enhanced and not EnhancedVoice.JoinRoom(player, room, "secondary_radio", true) then
+        VoiceChannels.DeleteIfEmpty(room)
+        return "not_ready"
+    end
     VoiceServer.LeaveSecondaryRadio(player)
     room.listeners = room.listeners or {}
     room.listeners[player.source] = true
     player.secondary_radio = room
-    if VoiceServer.enhanced then
-        EnhancedVoice.JoinRoom(player, room, "secondary_radio", true)
-    else
-        notify_listener(room, player.source, false)
-    end
+    notify_listener(room, player.source, false)
 end
 
 local function can_join(player_src, channel, check)
@@ -108,27 +109,52 @@ function VoiceServer.RevalidateRadios()
     end
 end
 
-function VoiceServer.SetRadioTalking(player, active, secondary)
+function VoiceServer.SetRadioTalking(player, active, origin)
+    if not player or type(active) ~= "boolean" then return end
+    local secondary = origin == "secondary_radio"
+    -- A TeamSpeak disconnect stops both slots. Key releases only cancel their own slot.
+    if not active and (not origin or (player.pending_ptt == "secondary_radio") == secondary) then
+        player.pending_ptt = nil
+    end
     if secondary then
-        if not VoiceServer.teamspeak or not player or not player.secondary_radio
-            or ((player.secondary_transmitting == true) == active) then return end
-        if active and (not player.teamspeak_id or player.muted or player.transmitting) then return end
+        if not VoiceServer.teamspeak or not player.secondary_radio
+            or (player.secondary_transmitting == true) == active then return end
+    elseif not player.radio or active == player.transmitting then
+        return
+    end
+
+    if active then
+        if player.muted or player.transmitting or player.secondary_transmitting then return end
+        if VoiceServer.teamspeak and not player.teamspeak_id then return end
         local now = GetGameTimer()
-        if active and player.last_ptt and now - player.last_ptt < 120 then return end
-        if active then player.last_ptt = now end
+        local elapsed = player.last_ptt and now - player.last_ptt
+        if elapsed and elapsed >= 0 and elapsed < 120 then
+            -- Keep one timer per player. Releasing the key cancels the queued press.
+            player.pending_ptt = origin
+            if not player.ptt_timer then
+                player.ptt_timer = true
+                SetTimeout(120 - elapsed, function()
+                    player.ptt_timer = nil
+                    local pending = player.pending_ptt
+                    if pending and VoiceServer.players[player.source] == player then
+                        player.pending_ptt = nil
+                        VoiceServer.SetRadioTalking(player, true, pending)
+                    end
+                end)
+            end
+            return
+        end
+        player.pending_ptt = nil
+        player.last_ptt = now
+    end
+
+    if secondary then
         player.secondary_transmitting = active or nil
         VoiceServer.Publish(player)
         return
     end
-    if not player or not player.radio or type(active) ~= "boolean" or active == player.transmitting then return end
 
-    if active then
-        if player.muted or (VoiceServer.teamspeak and (not player.teamspeak_id or player.secondary_transmitting)) then return end
-        local now = GetGameTimer()
-        if player.last_ptt and now - player.last_ptt < 120 then return end
-        player.last_ptt = now
-    end
-
+    player.pma_transmitting = active and origin == "pma" or nil
     player.transmitting = active
     local room = player.radio
     room.members[player.source] = active
@@ -138,12 +164,13 @@ function VoiceServer.SetRadioTalking(player, active, secondary)
     VoiceServer.Publish(player)
     VoiceChannels.Notify(room, player.source, active)
 end
+
 RegisterNetEvent("sky_voice:ptt", function(active, slot)
-    if type(active) ~= "boolean" then return end
-    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, slot == "secondary_radio")
+    local origin = slot == "secondary_radio" and "secondary_radio" or "radio"
+    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, origin)
 end)
 RegisterNetEvent("pma-voice:setTalkingOnRadio", function(active)
-    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active)
+    VoiceServer.SetRadioTalking(VoiceServer.players[tonumber(source)], active, "pma")
 end)
 
 local function set_player_radio(value, channel, secondary)

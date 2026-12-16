@@ -37,7 +37,14 @@ function EnhancedVoice.SetRange(player_src, distance)
     return result == 1 or result == true
 end
 
-function EnhancedVoice.SetProximity(player_src, bucket, distance, muted)
+local function join_channel(channel, src)
+    -- Some artifacts expose a void native. Only an explicit failure rejects the join.
+    local result = AddPlayerToVoiceChannel(channel, src)
+    return result ~= false and result ~= 0
+end
+
+local function apply_proximity(player, bucket, distance)
+    local player_src = player.source
     local current = proximity_by_player[player_src]
     local joining = not current or current.bucket ~= bucket
     if joining then
@@ -51,8 +58,14 @@ function EnhancedVoice.SetProximity(player_src, bucket, distance, muted)
             proximity_by_bucket[bucket] = room
         end
 
-        AddPlayerToVoiceChannel(room.channel, player_src)
-        if muted then SetPlayerMutedInVoiceChannel(room.channel, player_src, true) end
+        if not join_channel(room.channel, player_src) then
+            if room.count == 0 then
+                EnhancedVoice.Delete(room.channel)
+                proximity_by_bucket[bucket] = nil
+            end
+            return false, "not_ready"
+        end
+        if player.muted then SetPlayerMutedInVoiceChannel(room.channel, player_src, true) end
         room.count = room.count + 1
         proximity_by_player[player_src] = room
     end
@@ -62,16 +75,41 @@ function EnhancedVoice.SetProximity(player_src, bucket, distance, muted)
     return false, "not_ready"
 end
 
+function EnhancedVoice.SetProximity(player, bucket, distance)
+    local ok, failure = apply_proximity(player, bucket, distance)
+    local src = player.source
+    player.proximity_ready = proximity_by_player[src] ~= nil
+    if player.proximity_ready then
+        player.proximity_retry = nil
+    elseif not player.proximity_retry and VoiceServer.players[src] == player then
+        -- Initial joins retry through the client. A later bucket change has no such handshake.
+        local delay = 500
+        local function rejoin()
+            if VoiceServer.players[src] ~= player or player.proximity_retry ~= rejoin then return end
+            if GetPlayerRoutingBucket(src) == player.bucket and VoiceServer.ApplyProximity(player, nil, player.bucket) then
+                VoiceServer.Publish(player)
+                return
+            end
+            delay = math.min(delay * 2, 8000)
+            SetTimeout(delay, rejoin)
+        end
+        player.proximity_retry = rejoin
+        SetTimeout(delay, rejoin)
+    end
+    return ok, failure
+end
+
 function EnhancedVoice.JoinRoom(player, room, slot, muted)
     local src = player.source
-    AddPlayerToVoiceChannel(room.channel, src)
+    local promoted = slot == "radio" and player.secondary_radio == room
+    if not promoted and not join_channel(room.channel, src) then return false end
     if muted then SetPlayerMutedInVoiceChannel(room.channel, src, true) end
 
     local deaf = player[slot .. "_deaf"] == true
-    local promoted = slot == "radio" and player.secondary_radio == room
     if EnhancedVoice.radio_receive_supported and (deaf or promoted) then
         SetPlayerDeafInVoiceChannel(room.channel, src, deaf)
     end
+    return true
 end
 
 function EnhancedVoice.SetRadioReceive(player, slot, enabled)

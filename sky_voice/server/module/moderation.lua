@@ -19,11 +19,13 @@ local function mute_player(src, muted, duration, moderator, reason)
     player.muted = muted
     player.mute_info = mute
     if muted then
+        player.pending_ptt = nil
         player.teamspeak_talk = false
         player.secondary_transmitting = nil
     end
     if muted and player.transmitting then
         player.transmitting = false
+        player.pma_transmitting = nil
         player.radio.members[src] = false
         VoiceChannels.Notify(player.radio, src, false)
     end

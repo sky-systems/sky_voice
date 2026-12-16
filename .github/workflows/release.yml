@@ -57,7 +57,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sky_voice-${{ github.ref_name }}
-          path: ${{ runner.temp }}/sky-voice-release/*
+          path: |
+            ${{ runner.temp }}/sky-voice-release/*.zip*
+            ${{ runner.temp }}/sky-voice-release/sky_voice.ts3_plugin
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -66,6 +68,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $output = Join-Path $env:RUNNER_TEMP 'sky-voice-release'
+          $metadata = @('--title', $tag, '--notes-file', (Join-Path $output 'release-notes.md'))
           $assets = @(
               (Join-Path $output "sky_voice-$tag.zip")
               (Join-Path $output "sky_voice-$tag.zip.sha256")
@@ -81,10 +84,10 @@ jobs:
                   if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed.' }
               }
               if ($release.isDraft) {
-                  gh release edit "$tag" --draft=false --latest
+                  gh release edit "$tag" @metadata --draft=false --prerelease=false --latest
                   if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
               }
           } else {
-              gh release create "$tag" @assets --verify-tag --title "$tag" --generate-notes --latest
+              gh release create "$tag" @assets --verify-tag @metadata --latest
               if ($LASTEXITCODE -ne 0) { throw 'Release creation failed.' }
           }

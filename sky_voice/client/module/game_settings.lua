@@ -31,46 +31,60 @@ end
 
 local voice_observers = {}
 local watching_voice = false
+local last_reading
+
+AddEventHandler("sky_voice:stateChanged", function(state)
+    if state.error or state.muted or state.proximity_ready == false then last_reading = nil end
+end)
 
 function VoiceClient.ObserveVoice(name, listener)
+    local previous = voice_observers[name]
     voice_observers[name] = listener
-    if watching_voice or not listener then return end
+    if not listener then return end
+    if previous ~= listener and last_reading then listener(last_reading) end
+    if watching_voice then return end
     watching_voice = true
     CreateThread(function()
         local player = PlayerId()
         local next_profile_read = 0
-        local reading = {}
+        local voice_enabled, mic_enabled, volume
         while next(voice_observers) do
             local state = VoiceClient.state
             if not state or state.error then break end
 
             local now = GetGameTimer()
             local teamspeak = state.backend == "teamspeak"
-            reading.teamspeak = teamspeak
             local ts = teamspeak and VoiceClient.teamspeak_status
             if teamspeak then
-                reading.voice_enabled = ts and ts.sound
-                reading.mic_enabled = ts and ts.mic
-                reading.volume = nil
+                voice_enabled, mic_enabled, volume = ts and ts.sound, ts and ts.mic, nil
             elseif now >= next_profile_read then
-                reading.voice_enabled, reading.mic_enabled, reading.volume = VoiceClient.ReadGameVoiceProfile()
+                voice_enabled, mic_enabled, volume = VoiceClient.ReadGameVoiceProfile()
                 next_profile_read = now + 1000
             end
 
-            reading.ready = state.backend == "enhanced" or LegacyVoice.ready or state.teamspeak_connected == true
+            local ready = (state.backend == "enhanced" and state.proximity_ready ~= false)
+                or (state.backend == "legacy" and LegacyVoice.ready)
+                or (teamspeak and state.teamspeak_connected == true)
             local blocked = state.muted and "muted"
-                or teamspeak and not reading.ready and "teamspeak_disconnected"
-                or reading.voice_enabled == false and "voice_off"
-                or reading.mic_enabled == false and "mic_off"
-            reading.mic_muted = not not blocked
-            local can_talk = reading.ready and not blocked
+                or teamspeak and not ready and "teamspeak_disconnected"
+                or voice_enabled == false and "voice_off"
+                or mic_enabled == false and "mic_off"
+            local can_talk = ready and not blocked
             local talking = can_talk and (teamspeak and ts and ts.talking or not teamspeak and NetworkIsPlayerTalking(player))
-            reading.talking = talking and talking ~= 0 or false
-            reading.status = blocked or (not reading.ready and "unavailable") or (reading.talking and "speaking" or "idle")
-
-            for _, observe in pairs(voice_observers) do observe(reading) end
+            talking = talking and talking ~= 0 or false
+            local status = blocked or (not ready and "unavailable") or (talking and "speaking" or "idle")
+            if not last_reading or last_reading.status ~= status or last_reading.ready ~= ready
+                or last_reading.voice_enabled ~= voice_enabled or last_reading.mic_enabled ~= mic_enabled
+                or last_reading.volume ~= volume or last_reading.teamspeak ~= teamspeak then
+                last_reading = {
+                    status = status, ready = ready, talking = talking, mic_muted = not not blocked,
+                    voice_enabled = voice_enabled, mic_enabled = mic_enabled, volume = volume, teamspeak = teamspeak
+                }
+                for _, observe in pairs(voice_observers) do observe(last_reading) end
+            end
             Wait(can_talk and 150 or 500)
         end
+        last_reading = nil
         watching_voice = false
     end)
 end

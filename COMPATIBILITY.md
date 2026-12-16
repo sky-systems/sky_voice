@@ -12,6 +12,15 @@ The manifest provides `pma-voice`. Existing integrations can keep `dependency 'p
 
 Sky Voice exposes 39 pma-voice client exports and 8 server exports. The export names are also available under `exports.sky_voice`. On `exports["pma-voice"]`, the server setters `setPlayerRadio` and `setPlayerCall` return no value on success and `false, reason` on failure. On `exports.sky_voice`, they return `true` on success and `false, reason` on failure.
 
+### Phone calls with no audio
+
+If the phone shows a call timer but the voice HUD has no active call, check F8 on both clients. A message with `call_authorization_required` means a phone requested a new call from the client while Sky Voice expects the server to assign it.
+
+- **Server-managed phones** can keep the default settings. Assign both participants with `exports.sky_voice:setPlayerCall(playerId, callId)` from the same server resource. Use `0` for each participant when the call ends.
+- **Client-managed phones** such as builds of RoadPhone that call `addPlayerToCall` in their client bridge can use `Config.allow_client_calls = true` in `sky_voice/config/config.lua`. This lets any client request an ID in the shared client call pool. Enable it only if you accept that trade-off. Keep `pma-voice` as the export name in the phone.
+
+Restart `sky_voice` first, then the phone. Start a fresh call outside speaking range. Both players should see an active call, hear each other and lose the connection when either hangs up.
+
 ### Client exports
 
 Most client setters return no value when accepted. A local validation failure can return `false, reason`. Channel requests are asynchronous. Read `radioChannel` or `callChannel` from the player state, or listen for the matching server notification. For client requests above the public radio limit, use a registered channel check or enable `Config.allow_radio_ace` and grant a frequency ACE.
@@ -93,7 +102,7 @@ Call `pma-voice:settingsCallback` with `TriggerEvent` to read the local preset l
 | --- | --- | --- |
 | `pma-voice:settingsCallback` | `callback` | Calls `callback({ voiceModes = modes })`. Each list item is `{ distance, label }`. |
 | `pma-voice:radioActive` | `active` | The local radio push-to-talk state changes. |
-| `pma-voice:setTalkingMode` | `index` | The local proximity preset index changes after initialization. |
+| `pma-voice:setTalkingMode` | `index` | The initial proximity preset becomes available or the selected index changes. |
 | `pma-voice:toggleRadioAnim` | `disabled` | The local radio animation disabled flag is set or toggled. |
 | `pma-voice:registerCustomSubmixes` | — | The first successful client voice sync completes. |
 

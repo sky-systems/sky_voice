@@ -3,7 +3,7 @@ games { "gta5", "gta5enhanced" }
 
 author "Sky Systems"
 description "Standalone voice for FiveM Legacy and Enhanced"
-version "1.0.0"
+version "1.0.1"
 
 dependency "/onesync"
 node_version "22"
@@ -29,7 +29,8 @@ server_scripts {
     "server/module/megaphone.lua",
     "server/module/chat.lua",
     "server/module/teamspeak.lua",
-    "server/teamspeak/session.js"
+    "server/teamspeak/session.js",
+    "server/update_check.lua"
 }
 
 client_scripts {
