@@ -30,7 +30,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sky_voice-${{ github.ref_name }}
-          path: ${{ runner.temp }}/sky-voice-release/*
+          path: ${{ runner.temp }}/sky-voice-release/*.zip*
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -40,8 +40,10 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          archive="$RUNNER_TEMP/sky-voice-release/sky_voice-$tag.zip"
+          output="$RUNNER_TEMP/sky-voice-release"
+          archive="$output/sky_voice-$tag.zip"
           assets=("$archive" "$archive.sha256")
+          metadata=(--title "$tag" --notes-file "$output/release-notes.md")
 
           if release=$(gh release view "$tag" --json assets,isDraft); then
             missing=()
@@ -55,8 +57,8 @@ jobs:
               gh release upload "$tag" "${missing[@]}"
             fi
             if jq -e '.isDraft' <<<"$release" >/dev/null; then
-              gh release edit "$tag" --draft=false --latest
+              gh release edit "$tag" "${metadata[@]}" --draft=false --prerelease=false --latest
             fi
           else
-            gh release create "$tag" "${assets[@]}" --verify-tag --title "$tag" --generate-notes --latest
+            gh release create "$tag" "${assets[@]}" --verify-tag "${metadata[@]}" --latest
           fi
