@@ -14,6 +14,9 @@ Keep the resource standalone. Check existing export names, arguments, return val
 
 ## Release
 
-Set the version in `fxmanifest.lua`, then tag the release commit with that same version, such as `0.1.0`. Pushing the tag runs the release workflow and publishes `sky_voice-<version>.zip` and its SHA-256 checksum under GitHub Releases.
+1. Update the version in `fxmanifest.lua` and prepend the matching entry to [RELEASE_NOTES.md](RELEASE_NOTES.md). Start with `# Sky Voice <version>` and separate entries with `---` on its own line.
+2. After CI passes, push the matching numeric tag on the release commit, for example `1.0.2`. No GitHub draft is needed.
+
+GitHub Actions uses the tag as the release title and the first entry as the description. It publishes `sky_voice-<version>.zip` and its SHA-256 checksum automatically.
 
 The installable ZIP contains the resource, its ready-to-use UI and its license. GitHub also provides source archives with the repository documentation.

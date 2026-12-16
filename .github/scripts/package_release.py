@@ -23,6 +23,12 @@ def main():
     if not version or version[1] != args.version:
         parser.error(f"Tag {args.version} must match the version in fxmanifest.lua.")
 
+    history = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+    notes = re.split(r"^---$", history, maxsplit=1, flags=re.MULTILINE)[0].rstrip()
+    heading, _, body = notes.partition("\n")
+    if heading != f"# Sky Voice {args.version}" or not body.strip():
+        parser.error(f"Start RELEASE_NOTES.md with '# Sky Voice {args.version}' and the release notes.")
+
     files = {"fxmanifest.lua", "LICENSE"}
     for folder in RUNTIME_DIRS:
         files.update(
@@ -49,6 +55,7 @@ def main():
     digest = sha256(archive_path.read_bytes()).hexdigest()
     checksum_path = archive_path.with_suffix(".zip.sha256")
     checksum_path.write_text(f"{digest}  {archive_path.name}\n", encoding="ascii", newline="\n")
+    (args.output / "release-notes.md").write_text(notes + "\n", encoding="utf-8", newline="\n")
     print(archive_path)
 
 
