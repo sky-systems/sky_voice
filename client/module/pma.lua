@@ -3,6 +3,7 @@ local caps = {}
 local mode_edits = {}
 local queued_rooms = {}
 local pma_ready = false
+local last_call_warning
 
 local function legacy_only(handler)
     return function(...)
@@ -81,12 +82,20 @@ local function room_request(kind, channel)
     local id = tonumber(channel)
     if not id or not (id >= 0 and id <= 2147483647) then return false, "invalid_setting" end
     local state = VoiceClient.state
-    if state and state.error then return false, state.error end
+    local connecting = VoiceClient.IsConnecting(state)
+    if not connecting and state.error then return false, state.error end
     if kind == "call" and id > 0 and not Config.allow_client_calls and (not state or state.call ~= id) then
+        local now = GetGameTimer()
+        if not last_call_warning or now - last_call_warning >= 10000 or now < last_call_warning then
+            last_call_warning = now
+            print(("[sky_voice] %s: call_authorization_required (Config.allow_client_calls = false). %s")
+                :format(GetInvokingResource() or "phone", VoiceText.errors.call_authorization_required))
+        end
         return false, "call_authorization_required"
     end
-    if not state then
-        queued_rooms[kind] = id
+    if connecting then
+        queued_rooms[kind] = id > 0 and { id = id, owner = GetInvokingResource() } or nil
+        VoiceClient.Sync()
         return
     end
     TriggerServerEvent(kind == "radio" and "pma-voice:setPlayerRadio" or "pma-voice:setPlayerCall", id)
@@ -261,6 +270,7 @@ end
 RegisterVoiceExports(handlers)
 
 AddEventHandler("pma-voice:settingsCallback", function(callback)
+    if type(callback) ~= "function" and not (type(callback) == "table" and callback.__cfx_functionReference) then return end
     local modes = {}
     for index, mode in ipairs(VoiceClient.local_modes or VoiceRanges.modes) do
         modes[index] = { mode.distance, VoiceClient.ModeLabel(mode) }
@@ -292,14 +302,18 @@ AddEventHandler("sky_voice:stateChanged", function(state)
         for kind, volume in pairs(VoiceClient.volumes) do LocalPlayer.state:set(kind, volume, true) end
         TriggerEvent("pma-voice:registerCustomSubmixes")
     end
-    for kind, channel in pairs(queued_rooms) do
+    for kind, request in pairs(queued_rooms) do
         queued_rooms[kind] = nil
-        room_request(kind, channel)
+        -- An assignment already confirmed by the server takes priority over an early request.
+        if state[kind] == 0 then room_request(kind, request.id) end
     end
 end)
 
 AddEventHandler("onClientResourceStop", function(name)
     if name == resource then return end
+    for kind, request in pairs(queued_rooms) do
+        if request.owner == name then queued_rooms[kind] = nil end
+    end
     local changed
     for key, owner in pairs(caps) do
         if owner == name then

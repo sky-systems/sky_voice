@@ -23,7 +23,8 @@ elseif enhanced then
         startup_error = "voice_disabled"
     elseif mumble_enabled == "true" or mumble_enabled == "1" then
         startup_error = "mumble_enabled"
-    elseif not CreateVoiceChannel or not SetPlayerVoiceProximityRange then
+    elseif not CreateVoiceChannel or not DeleteVoiceChannel or not AddPlayerToVoiceChannel
+        or not RemovePlayerFromVoiceChannel or not SetPlayerMutedInVoiceChannel or not SetPlayerVoiceProximityRange then
         startup_error = "artifact_unsupported"
     end
 end
@@ -54,9 +55,8 @@ end
 
 function VoiceServer.ApplyProximity(player, mode, bucket)
     if not enhanced then return true end
-    local src = player.source
     return EnhancedVoice.SetProximity(
-        src, bucket or GetPlayerRoutingBucket(src), VoiceServer.ProximityDistance(player, mode), player.muted
+        player, bucket or GetPlayerRoutingBucket(player.source), VoiceServer.ProximityDistance(player, mode)
     )
 end
 
@@ -85,6 +85,7 @@ local function snapshot(player)
         megaphone_station = megaphone and megaphone.station,
         interactive_station = megaphone and megaphone.owner == resource and megaphone.station or nil,
         bucket = player and player.bucket,
+        proximity_ready = player and player.proximity_ready,
         proximity_overridden = player and player.proximity_override ~= nil or false,
         distance = player and VoiceServer.ProximityDistance(player) or VoiceRanges.modes[mode].distance,
         error = startup_error
@@ -94,6 +95,7 @@ end
 function VoiceServer.Publish(player, request_id, failure)
     local state = snapshot(player)
     VoiceServer.PublishPma(player, state)
+    state.pma_transmitting = player.pma_transmitting
     TriggerClientEvent("sky_voice:state", player.source, state, request_id, failure)
 end
 
@@ -211,6 +213,7 @@ if not startup_error then
         if not player then return end
 
         local changed = player.bucket ~= bucket
+        local was_ready = player.proximity_ready
         player.bucket = bucket
         if VoiceServer.ReleaseMegaphoneOnBucketChange(player, bucket) then return end
 
@@ -220,7 +223,7 @@ if not startup_error then
                 print(("[sky_voice] Could not update proximity for player %d in bucket %d (%s)."):format(src, bucket, failure))
             end
         end
-        if changed then VoiceServer.Publish(player) end
+        if changed or player.proximity_ready ~= was_ready then VoiceServer.Publish(player) end
     end)
 end
 

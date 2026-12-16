@@ -17,7 +17,7 @@ local function normalize(value, current)
     if type(requested) ~= "table" or #requested < 1 or #requested > Config.max_modes then return nil end
 
     local default_mode = math.tointeger(value.default_mode)
-    if not requested[default_mode] then return nil end
+    if not default_mode or default_mode < 1 or default_mode > #requested then return nil end
 
     local radio_limit = value.public_radio_limit
     if radio_limit == nil and current then radio_limit = saved_radio_limit end
@@ -163,8 +163,10 @@ RegisterNetEvent("sky_voice:admin:save", function(request_id, value)
         local distance = profile.modes[mode].distance
         player.mode = mode
         if VoiceServer.enhanced and not player.proximity_override and not player.megaphone and distance ~= old_mode.distance
-            and not EnhancedVoice.SetRange(src, distance) then
-            print(("[sky_voice] Could not apply the new proximity range for player %d."):format(src))
+            and not VoiceServer.ApplyProximity(player) then
+            -- A failed reduction must not leave the old, wider range active.
+            EnhancedVoice.LeaveProximity(src)
+            VoiceServer.ApplyProximity(player)
         end
         VoiceServer.Publish(player)
     end

@@ -1,6 +1,7 @@
 local held = false
+local held_by_pma = false
 local active_channel
-local worker = false
+local worker
 local radio_active = false
 local active_animation
 VoiceClient.radio_enabled = true
@@ -25,11 +26,13 @@ local function stop_animation()
     RemoveAnimDict(animation.dict)
 end
 
-function VoiceClient.ReleaseRadio()
+function VoiceClient.ReleaseRadio(server_stopped)
     if not held then return end
-    held = false
+    held, held_by_pma = false, false
     active_channel = nil
-    TriggerServerEvent("sky_voice:ptt", false)
+    worker = nil
+    stop_animation()
+    if not server_stopped then TriggerServerEvent("sky_voice:ptt", false) end
     report_activity(false)
 end
 
@@ -38,20 +41,20 @@ local function disabled()
     return not VoiceClient.radio_enabled or state.isDead or (state.disableRadio or 0) ~= 0 or IsPlayerDead(PlayerId())
 end
 
-local function start_radio()
+local function start_radio(from_pma)
     local state = VoiceClient.state
     if held or VoiceClient.settings_open or not state or state.error or state.muted or state.radio == 0
         or disabled() then return end
     if state.backend == "legacy" and not LegacyVoice.ready then return end
 
-    held = true
+    held, held_by_pma = true, from_pma
     active_channel = state.radio
-    TriggerServerEvent("sky_voice:ptt", true)
+    if not from_pma then TriggerServerEvent("sky_voice:ptt", true) end
 end
 
 local radio_command = "+" .. Config.Commands.Radio
-RegisterCommand(radio_command, start_radio, false)
-RegisterCommand("-" .. Config.Commands.Radio, VoiceClient.ReleaseRadio, false)
+RegisterCommand(radio_command, function() start_radio(false) end, false)
+RegisterCommand("-" .. Config.Commands.Radio, function() VoiceClient.ReleaseRadio() end, false)
 RegisterKeyMapping(radio_command, VoiceText.push_to_talk, "keyboard", GetConvar("voice_defaultRadio", Config.radio_key))
 
 exports("getRadioCommand", function()
@@ -60,14 +63,21 @@ end)
 
 AddEventHandler("sky_voice:stateChanged", function()
     local state = VoiceClient.state
-    if held and (state.error or state.muted or state.radio ~= active_channel) then
-        VoiceClient.ReleaseRadio()
+    if held and (state.error or state.muted or state.radio ~= active_channel or (held_by_pma and not state.pma_transmitting)) then
+        VoiceClient.ReleaseRadio(true)
+    end
+    -- PMA integrations can start transmission without pressing the mapped key.
+    if state.pma_transmitting and not held then
+        start_radio(true)
+        if not held then TriggerServerEvent("sky_voice:ptt", false) end
     end
     if worker or not held or not state.transmitting then return end
 
-    worker = true
+    local current = {}
+    worker = current
     report_activity(true)
     CreateThread(function()
+        if worker ~= current then return end
         local animation = VoiceClient.radio_animation
         local animate = not VoiceClient.radio_anim_disabled and GetConvarInt("voice_enableRadioAnim", 1) == 1
         local next_check = 0
@@ -75,7 +85,7 @@ AddEventHandler("sky_voice:stateChanged", function()
             active_animation = { dict = animation.dict, clip = animation.clip }
             RequestAnimDict(animation.dict)
         end
-        while held and VoiceClient.state.transmitting do
+        while worker == current and VoiceClient.state.transmitting do
             local now = GetGameTimer()
             if VoiceClient.settings_open or IsPauseMenuActive()
                 or (VoiceClient.state.backend == "legacy" and not LegacyVoice.ready)
@@ -96,9 +106,11 @@ AddEventHandler("sky_voice:stateChanged", function()
             SetControlNormal(2, 249, 1.0)
             Wait(0)
         end
-        stop_animation()
-        report_activity(false)
-        worker = false
+        if worker == current then
+            worker = nil
+            stop_animation()
+            report_activity(false)
+        end
     end)
 end)
 

@@ -61,6 +61,8 @@ Once connected, enable voice chat and select your microphone in FiveM's settings
 
 When updating a running server, run `refresh` before restarting `sky_voice` so clients receive any new files listed in the resource manifest.
 
+Starting with 1.0.1, the server checks [GitHub Releases](https://github.com/sky-systems/sky_voice/releases/latest) once at resource startup. If a newer stable version is available, the server console shows both versions and the download link. Updates are installed manually.
+
 ## In-game settings
 
 | Action | `Config.Commands` key | Default command | Default control |
@@ -326,6 +328,7 @@ end)
 | `mode` and `mode_name` | One-based server preset index and stable preset name. |
 | `distance` | Speaking distance in metres from the server preset or override. |
 | `proximity_overridden` | Boolean indicating a server-side distance override. |
+| `proximity_ready` | On Enhanced, whether the player has joined the proximity channel for their current routing bucket. A failed transfer retries automatically. |
 | `radio`, `secondary_radio` and `call` | Primary radio, secondary radio and call channel IDs. `0` means the player has no channel of that type. |
 | `radio_receive` | On supported Enhanced builds, a table with boolean `radio` and `secondary_radio` receive preferences. |
 | `call_muted` | Whether the player's microphone is muted for their active call. |
@@ -349,7 +352,7 @@ On Legacy, local pma distance overrides and mode lists take precedence in the cl
 | `voice_disabled` | Server voice chat is disabled on Enhanced. |
 | `mumble_enabled` | Enhanced is using Mumble compatibility. |
 | `artifact_unsupported` | The server artifact lacks the required Enhanced voice natives. |
-| `capacity` | Enhanced could not allocate a proximity channel for the player. |
+| `capacity` | Enhanced could not allocate a proximity channel for the player. The client retries during setup. |
 | `not_ready` | The voice session is still connecting. The client retries automatically. Reopen Voice Settings to retry if the notice persists. |
 
 ## Events
