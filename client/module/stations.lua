@@ -228,7 +228,7 @@ AddEventHandler("onClientResourceStop", function(name)
     elseif name == resource then
         stopping = true
         if using_target and GetResourceState("ox_target") == "started" then
-            for name in pairs(zones) do remove_target(name) end
+            for station_name in pairs(zones) do remove_target(station_name) end
         end
         notice = nil
         set_prompt(nil)
