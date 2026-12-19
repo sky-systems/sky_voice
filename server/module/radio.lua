@@ -6,10 +6,9 @@ end)
 
 local function notify_listener(room, src, present)
     if VoiceServer.enhanced or not next(room.members) then return end
-    local payload = msgpack.pack_args("radio", room.id, src, present)
-    local size = #payload
+    local id = room.id
     for member in pairs(room.members) do
-        TriggerClientEventInternal("sky_voice:member", member, payload, size)
+        TriggerClientEvent("sky_voice:member", member, "radio", id, src, present)
     end
 end
 
