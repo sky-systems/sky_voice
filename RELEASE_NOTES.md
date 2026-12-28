@@ -1,3 +1,22 @@
+# Sky Voice 1.0.2
+
+## What changed
+
+- **FiveM Legacy** — Route voice directly to your game server's Mumble endpoint behind a game proxy or use a dedicated voice host. Sky Voice now reads the pma-voice settings `voice_externalAddress` and `voice_externalPort` and restores voice routes after a reconnect.
+- **FiveM Enhanced** — Use the experimental Cfx voice gateway for external hosting. Sky Voice warns in the server console if Legacy endpoint settings are present.
+- **Radio and phone calls** — Channel and transmission updates now use public FiveM events. Existing integrations keep the same event names and payloads.
+
+## Updating from 1.0.1
+
+1. Back up `sky_voice`, including your configuration and translations. Stop dependent resources, then stop `sky_voice`.
+2. Replace the folder with `sky_voice` from `sky_voice-1.0.2.zip` and restore your custom settings. No new config keys, database steps or dependencies are required.
+3. Check `server.cfg` and included files for old pma-voice settings. Remove unused addresses and ports. On a running server, [reset the active values](https://github.com/sky-systems/sky_voice/blob/1.0.2/README.md#external-voice-servers) too. **Leave `voice_externalDisallowJoin` off on your game server.** Use `set voice_externalDisallowJoin 0` if it was previously enabled.
+4. Run `refresh`, then `ensure sky_voice` and start dependent resources. Keep pma-voice disabled.
+
+External hosting is optional. Follow the [setup for your edition](https://github.com/sky-systems/sky_voice/blob/1.0.2/README.md#external-voice-servers) to configure or disable it. The Legacy endpoint is visible to players.
+
+---
+
 # Sky Voice 1.0.1
 
 ## What changed

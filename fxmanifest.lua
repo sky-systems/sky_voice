@@ -3,7 +3,7 @@ games { "gta5", "gta5enhanced" }
 
 author "Sky Systems"
 description "Standalone voice for FiveM Legacy and Enhanced"
-version "1.0.1"
+version "1.0.2"
 
 dependency "/onesync"
 provide "pma-voice"
