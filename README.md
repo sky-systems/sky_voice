@@ -37,7 +37,7 @@ Configure speaking ranges in-game, listen on a second radio channel and set up f
 
 1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and place the folder containing `fxmanifest.lua` in your server's resources as `sky_voice`. Both archives include the UI.
 2. Enable OneSync and disable other voice managers, including built-in voice in resources such as vMenu. If you're replacing pma-voice, move its original folder outside the active resources directory and remove its startup entry.
-3. Add the block for your edition to `server.cfg`.
+3. Add the block for your edition to `server.cfg`. To route voice separately, see [external voice servers](#external-voice-servers).
 
 ### Enhanced
 
@@ -62,6 +62,56 @@ Once connected, enable voice chat and select your microphone in FiveM's settings
 When updating a running server, run `refresh` before restarting `sky_voice` so clients receive any new files listed in the resource manifest.
 
 Starting with 1.0.1, the server checks [GitHub Releases](https://github.com/sky-systems/sky_voice/releases/latest) once at resource startup. If a newer stable version is available, the server console shows both versions and the download link. Updates are installed manually.
+
+### External voice servers
+
+#### Legacy with external Mumble
+
+By default, Legacy uses the game server's Mumble connection. To route voice separately, choose one of these setups.
+
+- **Direct voice behind a game proxy.** Point clients at the game server's own Mumble address and port. Players can keep joining the game through the proxy. Leave `voice_externalDisallowJoin` off on the game server.
+- **Dedicated voice server.** Run a separate Legacy FXServer with Mumble enabled for this game server. If Sky Voice is installed on the voice host, you can add `set voice_externalDisallowJoin 1` before `ensure sky_voice` there to reject game joins. **Use this switch only on a dedicated voice host.**
+
+Players can see the configured address. If your proxy hides your game server's IP, use a separate voice host to keep that IP private. Allow TCP and UDP on the voice port. For external Mumble clients, enable `set mumble_allowExternalConnections true` on the receiving FXServer if required.
+
+On the **game server**, use the same replicated settings as pma-voice. Supply the hostname or IP address and port separately. Replace the example with your endpoint.
+
+```cfg
+setr voice_useSendingRangeOnly true
+setr voice_externalAddress "voice.example.com"
+setr voice_externalPort 30120
+ensure sky_voice
+```
+
+Changing the pair reconnects Legacy clients and restores their voice routes. Invalid port numbers leave the current connection in place. Check F8 for configuration errors and confirm connections on the voice host. To return to the default connection, apply both settings on the game server.
+
+```cfg
+setr voice_externalAddress ""
+setr voice_externalPort 0
+```
+
+The game server's Mumble mute controls its own voice server. On a separate voice host, Sky Voice enforces a server mute on the sending client. For host-level enforcement, configure moderation on the voice host.
+
+#### Enhanced with a Cfx voice gateway
+
+Cfx marks [external voice hosting](https://docs.fivem.net/docs/scripting-manual/voice/#external-voice-server) as experimental. Use matching server license keys on both FXServer instances. Keep the keys in their server configs. The game server manages channels, range and mutes.
+
+On the **game server** (`192.0.2.10`), replace `voice_internal` with `voice_external_connect`. Leave the Legacy Mumble settings out.
+
+```cfg
+set sv_voiceChat true
+setr sv_mumble false
+voice_external_connect 0.0.0.0:30122 192.0.2.20:30123
+ensure sky_voice
+```
+
+On the **voice host** (`192.0.2.20`), point the second argument back to the game server's gateway. Only the game server needs Sky Voice.
+
+```cfg
+voice_external_host 0.0.0.0:30123 192.0.2.10:30122
+```
+
+Restart both instances after changing the gateway configuration. Check proximity with two players, then move out of speaking range and check radio and phone audio. To return to internal voice, restore `voice_internal` in the game server's config and restart it.
 
 ## In-game settings
 
