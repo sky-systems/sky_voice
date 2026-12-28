@@ -38,47 +38,39 @@ local function channel_defaults()
 end
 
 function VoiceChannels.Notify(room, player_src, active, added, stopped)
-    local radio = room.kind == "radio"
+    local kind, id = room.kind, room.id
+    local radio = kind == "radio"
     local talking_changed = radio and active ~= nil and not added
     local first = next(room.members)
     local has_peers = first and (first ~= player_src or next(room.members, first) ~= nil)
     local has_listeners = room.listeners and next(room.listeners) ~= nil
     if not has_peers and not talking_changed and not has_listeners then return end
 
-    -- Pack once per event, using the same transport as TriggerClientEvent.
-    local member_payload = (has_listeners or (not VoiceServer.enhanced and has_peers))
-        and msgpack.pack_args(room.kind, room.id, player_src, active)
-    local event, payload
-    if has_peers or talking_changed then
-        if active == nil then
-            event = leave_events[room.kind]
-            payload = msgpack.pack_args(player_src)
-        elseif added then
-            event = radio and "pma-voice:addPlayerToRadio" or "pma-voice:addPlayerToCall"
-            payload = radio and msgpack.pack_args(player_src, room.names[player_src]) or msgpack.pack_args(player_src)
-        elseif talking_changed then
-            event = "pma-voice:setTalkingOnRadio"
-            payload = msgpack.pack_args(player_src, active)
-        end
-    end
-    local member_size = member_payload and #member_payload
-    local payload_size = payload and #payload
-    local stop_payload = stopped and has_peers and msgpack.pack_args(player_src, false)
-
+    local stop_talking = stopped and has_peers
+    local notify_members = not VoiceServer.enhanced and has_peers
+    local radio_name = radio and added and room.names[player_src]
     for target in pairs(room.members) do
-        if stop_payload then
-            TriggerClientEventInternal("pma-voice:setTalkingOnRadio", target, stop_payload, #stop_payload)
+        if stop_talking then
+            TriggerClientEvent("pma-voice:setTalkingOnRadio", target, player_src, false)
         end
-        if not VoiceServer.enhanced and member_payload and target ~= player_src then
-            TriggerClientEventInternal("sky_voice:member", target, member_payload, member_size)
+        if notify_members and target ~= player_src then
+            TriggerClientEvent("sky_voice:member", target, kind, id, player_src, active)
         end
-        if payload and (talking_changed or target ~= player_src) then
-            TriggerClientEventInternal(event, target, payload, payload_size)
+        if talking_changed then
+            TriggerClientEvent("pma-voice:setTalkingOnRadio", target, player_src, active)
+        elseif target ~= player_src then
+            if active == nil then
+                TriggerClientEvent(leave_events[kind], target, player_src)
+            elseif added and radio then
+                TriggerClientEvent("pma-voice:addPlayerToRadio", target, player_src, radio_name)
+            elseif added then
+                TriggerClientEvent("pma-voice:addPlayerToCall", target, player_src)
+            end
         end
     end
     if has_listeners then
         for target in pairs(room.listeners) do
-            if target ~= player_src then TriggerClientEventInternal("sky_voice:member", target, member_payload, member_size) end
+            if target ~= player_src then TriggerClientEvent("sky_voice:member", target, kind, id, player_src, active) end
         end
     end
 end
