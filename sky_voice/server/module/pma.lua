@@ -2,6 +2,17 @@ local resource = GetCurrentResourceName()
 local radio_name
 VoiceServer.radio_checks = {}
 
+if VoiceServer.enhanced then
+    if GetConvar("voice_externalAddress", "") ~= "" or GetConvarInt("voice_externalPort", 0) ~= 0 then
+        print("[sky_voice] Enhanced ignores the Legacy Mumble endpoint. Use voice_external_connect instead of voice_internal on the game server.")
+    end
+elseif VoiceServer.legacy and GetConvarInt("voice_externalDisallowJoin", 0) == 1 then
+    print("[sky_voice] Dedicated Mumble host: voice_externalDisallowJoin blocks game connections.")
+    AddEventHandler("playerConnecting", function()
+        CancelEvent()
+    end)
+end
+
 function VoiceServer.GetRadioName(player_src)
     if radio_name then
         local ok, name = pcall(radio_name.callback, player_src)

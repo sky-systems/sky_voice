@@ -1,6 +1,10 @@
 LegacyVoice = { ready = false, muted = {}, effects = {}, custom_effects = {} }
 
 local target = 1
+local muted_target = 2
+local external_address, external_port
+local internal_endpoint
+local server_muted = false
 local own_channel
 local own_player
 local previous_range
@@ -186,6 +190,53 @@ local function update_remote()
     effects, next_effects = next_effects, effects
 end
 
+-- The game server's Mumble mute cannot control a separate voice host.
+-- Keep reception and the normal routes intact while sending to an empty target.
+local function select_target()
+    if external_address and server_muted then
+        MumbleClearVoiceTarget(muted_target)
+        MumbleSetVoiceTarget(muted_target)
+    else
+        MumbleSetVoiceTarget(target)
+    end
+end
+
+local function set_server(address, port)
+    if address == external_address and port == external_port then return end
+    local host, number = address, port
+    if not host then
+        -- Some Legacy builds fail to reconnect on the documented ("", -1) reset.
+        -- Prefer the working Mumble peer, which can differ from the game endpoint.
+        local endpoint = internal_endpoint or GetCurrentServerEndpoint()
+        if endpoint then host, number = endpoint:match("^(.+):(%d+)$") end
+    end
+    -- This native can throw on DNS failure. Connection completion is asynchronous.
+    if not pcall(MumbleSetServerAddress, host or "", tonumber(number) or -1) then
+        print("[sky_voice] Could not change the Mumble server. Check the host and port.")
+        return
+    end
+    external_address, external_port = address, port
+    LegacyVoice.ready = false
+    proximity_scan = proximity_scan + 1
+end
+
+local function read_server()
+    local address = GetConvar("voice_externalAddress", ""):match("^%s*(.-)%s*$")
+    local value = GetConvar("voice_externalPort", "0"):match("^%s*(.-)%s*$")
+    if address == "" and (value == "" or value == "0" or value == "-1") then
+        set_server(nil, nil)
+        return
+    end
+
+    local port = value:match("^%d+$") and tonumber(value)
+    if not port or port < 1 or port > 65535 or #address > 253
+        or not (address:match("^[%w%.%-]+$") or address:match("^%[[%x%.:]+%]$")) then
+        print("[sky_voice] Ignoring invalid voice_externalAddress or voice_externalPort. Use a host and a separate port from 1 to 65535.")
+        return
+    end
+    set_server(address, port)
+end
+
 local function tick()
     if not MumbleIsConnected() then
         LegacyVoice.ready = false
@@ -205,14 +256,15 @@ local function tick()
         previous_range = previous_range or MumbleGetTalkerProximity()
         own_channel = channel
         own_player = player_src
-        nearby, direct = {}, {}
+        clear(nearby)
+        clear(direct)
         MumbleClearVoiceTarget(target)
         MumbleSetTalkerProximity(send_range)
         MumbleSetAudioOutputDistance(receive_range)
+        select_target()
         LegacyVoice.ready = true
         update_nearby()
         update_remote()
-        MumbleSetVoiceTarget(target)
         return
     end
 
@@ -224,10 +276,13 @@ local function tick()
     end
 end
 
-AddEventHandler("mumbleConnected", function()
+AddEventHandler("mumbleConnected", function(endpoint)
+    if not external_address then internal_endpoint = endpoint end
     if not enabled then return end
     LegacyVoice.ready = false
-    overrides, effects, listeners = {}, {}, {}
+    clear(overrides)
+    clear(effects)
+    clear(listeners)
     tick()
 end)
 
@@ -236,6 +291,8 @@ function LegacyVoice.Apply(state, distance)
     local range_changed = send_range ~= distance
     local receive_changed = receive_range ~= max_distance
     local routes_changed = transmitting ~= state.transmitting or call_muted ~= state.call_muted
+    local mute_changed = server_muted ~= state.muted
+    server_muted = state.muted
     send_range = distance
     receive_range = max_distance
     transmitting = state.transmitting
@@ -243,6 +300,19 @@ function LegacyVoice.Apply(state, distance)
 
     if not enabled then
         enabled = true
+        read_server()
+        -- Replicated address and port changes can arrive together. Reconnect once.
+        local pending = false
+        local function queue_update()
+            if pending then return end
+            pending = true
+            SetTimeout(250, function()
+                pending = false
+                if enabled then read_server() end
+            end)
+        end
+        AddConvarChangeListener("voice_externalAddress", queue_update)
+        AddConvarChangeListener("voice_externalPort", queue_update)
         CreateThread(function()
             while enabled do
                 tick()
@@ -250,6 +320,7 @@ function LegacyVoice.Apply(state, distance)
             end
         end)
     elseif LegacyVoice.ready then
+        if mute_changed and external_address then select_target() end
         if range_changed then
             MumbleSetTalkerProximity(send_range)
             update_nearby()
@@ -333,4 +404,5 @@ function LegacyVoice.Stop()
         MumbleSetTalkerProximity(previous_range)
     end
     LegacyVoice.ready = false
+    if external_address then set_server(nil, nil) end
 end

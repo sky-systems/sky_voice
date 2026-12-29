@@ -4,16 +4,26 @@ local active_channel
 local active_slot
 local worker
 local radio_active = false
+local click_suppressors = {}
 local active_animation
 VoiceClient.radio_enabled = true
 VoiceClient.radio_animation = { dict = "random@arrests", clip = "generic_radio_chatter" }
 VoiceClient.mic_clicks = GetResourceKvpString("mic_clicks") ~= "false"
 
+-- Radios with their own tones can temporarily replace the voice clicks.
+-- Keep the player's saved mic_clicks preference unchanged.
+exports("setRadioMicClicksSuppressed", function(suppress)
+    local owner = GetInvokingResource()
+    if not owner or type(suppress) ~= "boolean" then return false end
+    click_suppressors[owner] = suppress or nil
+    return true
+end)
+
 local function report_activity(active)
     if active == radio_active then return end
     radio_active = active
     TriggerEvent("pma-voice:radioActive", active)
-    if VoiceClient.mic_clicks then
+    if VoiceClient.mic_clicks and not next(click_suppressors) then
         local volume = VoiceClient.volumes[active and "click_on" or "click_off"]
         SendNUIMessage({ action = "sky_voice:radioClick", active = active, volume = volume / 100 })
     end
@@ -154,5 +164,6 @@ AddEventHandler("sky_voice:stateChanged", function()
 end)
 
 AddEventHandler("onClientResourceStop", function(name)
+    click_suppressors[name] = nil
     if name == GetCurrentResourceName() then stop_animation() end
 end)

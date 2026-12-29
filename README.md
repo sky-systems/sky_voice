@@ -37,7 +37,7 @@ Configure speaking ranges in-game, listen on a second radio channel and set up f
 
 1. Download `sky_voice-<version>.zip` from the **Assets** of a [GitHub release](https://github.com/sky-systems/sky_voice/releases) or use **Code → Download ZIP** in this repository. Extract the archive and copy its inner `sky_voice` folder into your FiveM resources. Both archives include the UI.
 2. Enable OneSync and disable other voice managers, including built-in voice in resources such as vMenu. If you're replacing pma-voice, move its original folder outside the active resources directory and remove its startup entry.
-3. Add the native block for your edition to `server.cfg`. To pilot the optional provider, follow the [TeamSpeak 3 setup](teamspeak_plugin/README.md).
+3. Add the native block for your edition to `server.cfg`. To move voice traffic to another machine, use the [external voice server setup](#external-voice-servers). For the optional plugin, follow the [TeamSpeak 3 setup](teamspeak_plugin/README.md).
 
 ### Enhanced
 
@@ -62,6 +62,48 @@ Once connected, enable voice chat and select your microphone in FiveM's settings
 When updating a running server, run `refresh` before restarting `sky_voice` so clients receive any new files listed in the resource manifest.
 
 Starting with 1.0.1, the server checks [GitHub Releases](https://github.com/sky-systems/sky_voice/releases/latest) once at resource startup. If a newer stable version is available, the server console shows both versions and the download link. Updates are installed manually.
+
+### External voice servers
+
+Keep `Config.Provider = "native"`. Use a separate voice host for each game server. Replace the example addresses with addresses reachable by the connecting clients or servers.
+
+#### Legacy with external Mumble
+
+On the **voice host**, run a separate Legacy FXServer with Mumble enabled. Add `set mumble_allowExternalConnections true` to its `server.cfg`. Make its voice port reachable by players. If you also install Sky Voice there, you can add `set voice_externalDisallowJoin 1` before `ensure sky_voice` to reject game joins. **Use that switch only on the dedicated host.**
+
+On the **game server**, use the same replicated settings as pma-voice. Supply the hostname or IP address and port separately.
+
+```cfg
+setr voice_useSendingRangeOnly true
+setr voice_externalAddress "voice.example.com"
+setr voice_externalPort 30120
+ensure sky_voice
+```
+
+Changing the pair reconnects Legacy clients and restores their voice routes. To switch back, set `voice_externalAddress` to `""` and `voice_externalPort` to `0` with `setr`. Invalid pairs leave the previous selection in place. Check F8 for configuration errors and verify that the voice host receives the connections. The external server address is public to players.
+
+On an external Legacy host, Sky Voice applies server mutes through the client's transmit target. The game server's built-in Mumble mute only controls its own voice server.
+
+#### Enhanced with a Cfx voice gateway
+
+Cfx marks [external voice hosting](https://docs.fivem.net/docs/scripting-manual/voice/#external-voice-server) as experimental. Use matching server license keys on both FXServer instances. Keep the keys in their server configs. The game server manages channels, range and mutes.
+
+On the **game server** (`192.0.2.10`), replace `voice_internal` with `voice_external_connect`. Leave the Legacy Mumble settings out.
+
+```cfg
+set sv_voiceChat true
+setr sv_mumble false
+voice_external_connect 0.0.0.0:30122 192.0.2.20:30123
+ensure sky_voice
+```
+
+On the **voice host** (`192.0.2.20`), point the second argument back to the game server's gateway. Only the game server needs Sky Voice.
+
+```cfg
+voice_external_host 0.0.0.0:30123 192.0.2.10:30122
+```
+
+Restart both instances after changing the gateway configuration. Check proximity with two players, then move out of speaking range and check radio and phone audio. To return to internal voice, restore `voice_internal` in the game server's config and restart it.
 
 ## In-game settings
 
